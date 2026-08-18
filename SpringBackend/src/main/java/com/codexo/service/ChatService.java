@@ -31,18 +31,33 @@ public class ChatService {
     private final UserRepository userRepository;
     private final SubmissionRepository submissionRepository;
     private final RestTemplate restTemplate;
+    private final ObjectMapper objectMapper;
 
+    // Active, REAL production Gemini models ordered by capability/availability.
+    // Google's API itself confirmed via error response that gemini-2.5-flash,
+    // gemini-2.0-flash, and gemini-1.5-flash are all retired/no longer
+    // available, and recommends gemini-3.6-flash as the current model.
     private static final String[] MODEL_FALLBACK_CHAIN = {
-        "gemini-3.6-flash",
-        "gemini-flash-latest",
-        "gemini-3.1-flash-lite",
-        "gemini-2.0-flash-lite"
+        "gemini-3.6-flash",       // Primary: current stable workhorse model
+        "gemini-3.5-flash",       // Secondary: prior stable Gemini 3 model
+        "gemini-3.5-flash-lite"   // Tertiary: lighter/cheaper fallback
     };
-	
+
     public ChatService(UserRepository userRepository, SubmissionRepository submissionRepository) {
         this.userRepository = userRepository;
         this.submissionRepository = submissionRepository;
-        this.restTemplate = new RestTemplate();
+
+        // IMPORTANT: without explicit timeouts, RestTemplate can hang
+        // indefinitely on a slow/unreachable model, which — combined with a
+        // multi-model fallback chain — easily exceeds the frontend's 15s
+        // axios timeout. Keep these short so a bad model fails fast.
+        org.springframework.http.client.SimpleClientHttpRequestFactory factory =
+                new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(4000);
+        factory.setReadTimeout(6000);
+        this.restTemplate = new RestTemplate(factory);
+
+        this.objectMapper = new ObjectMapper();
     }
 
     @Async
@@ -88,51 +103,54 @@ public class ChatService {
             return CompletableFuture.completedFuture(response);
         } catch (Exception e) {
             log.error("Safely caught unexpected exception inside processChat async pipeline", e);
-            return CompletableFuture.completedFuture("⚠️ AI Assistant encountered a minor internal processing issue. Your session is safe.");
+            return CompletableFuture.completedFuture("⚠️ AI Assistant encountered an internal issue. Please try again.");
         }
     }
 
     private String callGeminiApi(String promptText) {
         if (geminiApiKey == null || geminiApiKey.isBlank()) {
-            return "⚠️ Gemini API key is not configured.";
+            return "⚠️ Gemini API key is missing. Please configure gemini.api.key in application.properties.";
         }
 
         for (int i = 0; i < MODEL_FALLBACK_CHAIN.length; i++) {
             String model = MODEL_FALLBACK_CHAIN[i];
-            boolean isLastModel = i == MODEL_FALLBACK_CHAIN.length - 1;
+            boolean isLastModel = (i == MODEL_FALLBACK_CHAIN.length - 1);
             
             try {
                 String result = callGeminiModel(model, promptText, isLastModel);
-                if (result != null) {
+                if (result != null && !result.isBlank()) {
                     return result; 
                 }
             } catch (Exception e) {
-                log.warn("Model {} threw an unhandled exception: {}. Moving to next fallback.", model, e.getMessage());
+                log.warn("Model '{}' failed with error: {}. Proceeding to fallback.", model, e.getMessage());
             }
         }
-        return "⚠️ AI Assistant is currently experiencing high demand. Please try again shortly.";
+        return "⚠️ All AI model endpoints are currently unreachable. Please verify your API key in Google AI Studio.";
     }
 
     private String callGeminiModel(String model, String promptText, boolean isLastModel) {
-        // Appending key as query parameter ensures broad compatibility 
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + geminiApiKey;
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
 
-        Map<String, Object> part = new HashMap<>();
-        part.put("text", promptText);
+        Map<String, Object> textPart = new HashMap<>();
+        textPart.put("text", promptText);
 
         Map<String, Object> content = new HashMap<>();
-        content.put("parts", List.of(part));
+        content.put("parts", List.of(textPart));
 
         Map<String, Object> requestBody = new HashMap<>();
         requestBody.put("contents", List.of(content));
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set("x-goog-api-key", geminiApiKey);
         
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-        int maxAttempts = 2;
-        long backoffMillis = 1500L;
+        // Only retry on the last model in the chain, and only once, with a
+        // short backoff — otherwise 3 models x 2 attempts x 1s+ backoff can
+        // still blow past the frontend's timeout.
+        int maxAttempts = isLastModel ? 2 : 1;
+        long backoffMillis = 500L;
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
@@ -142,16 +160,18 @@ public class ChatService {
                     return null;
                 }
 
-                ObjectMapper mapper = new ObjectMapper();
-                JsonNode root = mapper.readTree(response.getBody());
-
+                JsonNode root = objectMapper.readTree(response.getBody());
                 JsonNode candidates = root.path("candidates");
+
                 if (!candidates.isArray() || candidates.isEmpty()) {
+                    JsonNode promptFeedback = root.path("promptFeedback");
+                    if (promptFeedback.has("blockReason")) {
+                        log.warn("Prompt was blocked by safety filters: {}", promptFeedback.path("blockReason").asText());
+                        return "⚠️ Your query could not be processed due to safety policy constraints.";
+                    }
                     return null;
                 }
 
-                // FIX: Safely iterate through all parts in candidates[0].content.parts to extract text content,
-                // handling modern Gemini models that include reasoning/thought signature parts before text parts.
                 JsonNode parts = candidates.get(0).path("content").path("parts");
                 if (parts.isArray()) {
                     StringBuilder responseText = new StringBuilder();
@@ -164,29 +184,29 @@ public class ChatService {
                         }
                     }
                     if (responseText.length() > 0) {
-                        return responseText.toString();
+                        return responseText.toString().trim();
                     }
                 }
                 return null;
 
             } catch (HttpServerErrorException e) {
-                log.warn("Gemini server error on model {} (Attempt {}/{}): {}", model, attempt, maxAttempts, e.getStatusCode());
+                log.warn("Server error on model {} (Attempt {}/{}): {}", model, attempt, maxAttempts, e.getStatusCode());
                 if (attempt == maxAttempts) {
-                    return isLastModel ? "⚠️ AI service is temporarily unavailable." : null;
+                    return isLastModel ? "⚠️ AI service is temporarily down. Please try again later." : null;
                 }
                 try { Thread.sleep(backoffMillis); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
                 backoffMillis *= 2; 
 
             } catch (HttpClientErrorException e) {
-                log.error("Gemini Client Error (4xx) on model {}: Status={}, Response={}", model, e.getStatusCode(), e.getResponseBodyAsString());
-                return isLastModel ? "⚠️ AI Configuration issue or API key restriction encountered. Check server logs." : null;
+                log.error("Client error (4xx) on model {}: Status={}, Response={}", model, e.getStatusCode(), e.getResponseBodyAsString());
+                return null;
                 
             } catch (Exception e) {
-                log.error("Unexpected error contacting Gemini API model {}", model, e);
-                return isLastModel ? "⚠️ Failed to fetch response from AI engine." : null;
+                log.error("Unexpected network error on model {}: {}", model, e.getMessage());
+                return null;
             }
         }
 
-        return isLastModel ? "⚠️ AI service request timed out." : null;
+        return null;
     }
 }

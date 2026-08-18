@@ -1447,7 +1447,7 @@ function AdminDashboard() {
                         {[
                             { id: "metrics", icon: BarChart3, label: "Overview" },
                             { id: "reports", icon: FileText, label: "Report" },
-                            { id: "contests", icon: ClipboardList, label: "Assessments" },
+                            { id: "contests", icon: ClipboardList, label: "Contests" },
                             { id: "create", icon: PlusCircle, label: "Add Problem" },
                             { id: "testcases", icon: FolderCode, label: "Test Cases" },
                             { id: "manage", icon: Database, label: "Library" },
@@ -2780,7 +2780,7 @@ function AdminDashboard() {
                                             setShowCreateContestModal(true);
                                         }}
                                     >
-                                        <Plus size={15} /> <span>Host New Assessment</span>
+                                        <Plus size={15} /> <span>Host New Contest</span>
                                     </button>
                                 </div>
 

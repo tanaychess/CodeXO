@@ -389,7 +389,7 @@ export default function Landing() {
 
         <div className="lp-shell lp-hero-inner">
           <div className="lp-hero-copy">
-            <span className="lp-eyebrow"><span className="pulse-dot" />4 Core Languages: Java, JS, Python, C++</span>
+            <span className="lp-eyebrow"><span className="pulse-dot" />Core Languages: Java, JS, Python, C++</span>
             <h1 className="lp-hero-title">
               Prove your code.<br />Not just <span className="accent">write it.</span>
             </h1>

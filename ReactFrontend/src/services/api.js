@@ -92,8 +92,9 @@ export const fetchAllCertificatesAdmin = () =>
 export const verifyCertificate = (hash) =>
   API.get(`/certificates/public/verify/${hash}`);
 
-// Gemini Chat AI Endpoint
-export const askChatBot = (question) => API.post("/chat/ask", { question });
+
+export const askChatBot = (question) =>
+  API.post("/chat/ask", { question }, { timeout: 35000 });
 
 // Course & MCQ Endpoints
 export const fetchActiveCourses = () => API.get("/courses");
