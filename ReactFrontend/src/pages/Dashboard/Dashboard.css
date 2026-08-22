@@ -1539,3 +1539,17 @@ body { top: 0 !important; }
   fill: #2563eb;
   font-weight: 900;
 }
+
+/* ========================================================================== */
+/* GLOBAL INVISIBLE SCROLLBARS (FULL FUNCTIONALITY, ZERO VISIBILITY)          */
+/* ========================================================================== */
+* {
+  -ms-overflow-style: none;  /* IE and Edge */
+  scrollbar-width: none;     /* Firefox */
+}
+
+*::-webkit-scrollbar {
+  display: none;             /* Chrome, Safari, and Opera */
+  width: 0 !important;
+  height: 0 !important;
+}
