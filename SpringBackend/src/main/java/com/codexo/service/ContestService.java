@@ -200,6 +200,16 @@ public class ContestService {
                 
         Contest contest = contestRepository.findById(contestId)
                 .orElseThrow(() -> new ResourceNotFoundException("Contest not found with ID: " + contestId));
+
+        if (contest.isPrivate()) {
+            boolean isHost = contest.getHost().getId().equals(user.getId()) || user.getRole() == Role.ADMIN;
+            boolean isInvited = contest.getInvitedCandidates().stream()
+                    .anyMatch(ic -> ic.getEmail().equalsIgnoreCase(user.getEmail()));
+            if (!isHost && !isInvited) {
+                throw new IllegalStateException("You do not have access to this private contest.");
+            }
+        }
+
         return mapToResponse(contest, user.getId());
     }
 
@@ -213,7 +223,7 @@ public class ContestService {
         boolean isHost = false;
         if (user != null) {
             isHost = contest.getHost().getId().equals(user.getId()) || user.getRole() == Role.ADMIN;
-            boolean isInvited = contest.getInvitedCandidates().stream().anyMatch(ic -> ic.getEmail().equals(user.getEmail()));
+            boolean isInvited = contest.getInvitedCandidates().stream().anyMatch(ic -> ic.getEmail().equalsIgnoreCase(user.getEmail()));
             if (contest.isPrivate() && !isHost && !isInvited) {
                 throw new IllegalStateException("You do not have access to this private leaderboard.");
             }
@@ -278,7 +288,7 @@ public class ContestService {
             
             if (!isHostOrAdmin) {
                 Optional<Contest.InvitedCandidate> invite = contest.getInvitedCandidates().stream()
-                        .filter(ic -> ic.getEmail().equals(user.getEmail()))
+                        .filter(ic -> ic.getEmail().equalsIgnoreCase(user.getEmail()))
                         .findFirst();
 
                 if (invite.isEmpty()) {

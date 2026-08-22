@@ -6,7 +6,9 @@ import com.codexo.exception.ResourceNotFoundException;
 import com.codexo.repository.CertificateRepository;
 import com.codexo.repository.SubmissionRepository;
 import com.codexo.repository.UserRepository;
+import com.codexo.repository.SubmissionResultRepository;
 import com.codexo.service.UserService;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -26,8 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-import com.codexo.repository.SubmissionResultRepository;
-
 @Service
 public class UserServiceImpl implements UserService {
 
@@ -35,6 +35,9 @@ public class UserServiceImpl implements UserService {
     private final SubmissionRepository submissionRepository;
     private final CertificateRepository certificateRepository;
     private final SubmissionResultRepository submissionResultRepository;
+
+    @Value("${app.upload.dir:uploads}")
+    private String uploadDir;
 
     private static final Set<String> ALLOWED_EXT = Set.of("jpg", "jpeg", "png", "webp");
 
@@ -84,7 +87,7 @@ public class UserServiceImpl implements UserService {
         if (auth != null && auth.isAuthenticated()) {
             boolean isAdmin = auth.getAuthorities().stream()
                     .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ADMIN"));
-            if (!isAdmin && !user.getEmail().equalsIgnoreCase(auth.getName())) {
+            if (!isAdmin && !user.getEmail().equalsIgnoreCase(auth.getName()) && !user.getUsername().equalsIgnoreCase(auth.getName())) {
                 throw new SecurityException("Unauthorized: You do not have permission to update this profile.");
             }
         }
@@ -108,7 +111,7 @@ public class UserServiceImpl implements UserService {
             user.setUsername(userDto.getUsername());
         }
 
-        if (userDto.getEmail() != null && !user.getEmail().trim().isEmpty()) {
+        if (userDto.getEmail() != null && !userDto.getEmail().trim().isEmpty()) {
             user.setEmail(userDto.getEmail());
         }
 
@@ -164,8 +167,8 @@ public class UserServiceImpl implements UserService {
     @Transactional
     public UserDto uploadProfilePic(String identifier, MultipartFile file) {
         User user = userRepository.findByUsername(identifier)
-                .orElseGet(() -> userRepository.findByEmail(identifier)
-                        .orElseThrow(() -> new ResourceNotFoundException("User not found: " + identifier)));
+                .or(() -> userRepository.findByEmail(identifier))
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + identifier));
 
         try {
             String originalName = file.getOriginalFilename();
@@ -182,7 +185,7 @@ public class UserServiceImpl implements UserService {
             }
 
             String fileName = UUID.randomUUID().toString() + "." + ext;
-            Path root = Paths.get("uploads").toAbsolutePath().normalize();
+            Path root = Paths.get(uploadDir).toAbsolutePath().normalize();
             
             if (!Files.exists(root)) {
                 Files.createDirectories(root);
@@ -200,6 +203,8 @@ public class UserServiceImpl implements UserService {
             user.setProfilePic(fileUrl);
             
             return mapToDto(userRepository.save(user));
+        } catch (IllegalArgumentException | SecurityException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Failed to store profile picture", e);
         }

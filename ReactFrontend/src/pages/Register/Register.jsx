@@ -74,12 +74,6 @@ function Register() {
         try {
             const res = await googleLoginUser(credentialResponse.credential);
             if (res.data?.user) {
-                // FIXED: Extract the token correctly and store it in localStorage
-                const token = res.data.token || res.data.accessToken || res.data.jwt || res.data.user.token;
-                if (token) {
-                    localStorage.setItem("token", token);
-                }
-
                 login(res.data.user);
                 
                 triggerToast("Account signed in via Google!", "success");

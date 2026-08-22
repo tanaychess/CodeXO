@@ -22,7 +22,8 @@ import {
     ShieldAlert,
     AlertTriangle,
     AlertCircle,
-    LogOut
+    LogOut,
+    Maximize2
 } from "lucide-react";
 import API from "../../services/api";
 import "./ContestWorkspace.css";
@@ -43,6 +44,7 @@ function ContestWorkspace() {
     const [showExitModal, setShowExitModal] = useState(false);
     const [warningMessage, setWarningMessage] = useState("");
     const [isDisqualified, setIsDisqualified] = useState(false);
+    const [isFullscreenActive, setIsFullscreenActive] = useState(false);
 
     // Active Problem Core State
     const [loading, setLoading] = useState(true);
@@ -69,6 +71,7 @@ function ContestWorkspace() {
     const codeCacheRef = useRef({}); 
     const prevLanguageRef = useRef(language);
     const autoSubmitTriggeredRef = useRef(false);
+    const lastStrikeTimestampRef = useRef(0);
 
     const handleAutoSubmitAll = useCallback(async (reason) => {
         if (autoSubmitTriggeredRef.current) return;
@@ -167,9 +170,9 @@ function ContestWorkspace() {
         if (id) fetchContestDetails();
     }, [id, fetchContestDetails]);
 
-    // Personalized countdown timer tick
+    // Fixed countdown timer (Finding 5.1: Removed timeRemaining from dependencies)
     useEffect(() => {
-        if (!contest || timeRemaining <= 0 || isDisqualified) return;
+        if (!contest || isDisqualified) return;
 
         const interval = setInterval(() => {
             setTimeRemaining((prev) => {
@@ -183,24 +186,51 @@ function ContestWorkspace() {
         }, 1000);
 
         return () => clearInterval(interval);
-    }, [contest, timeRemaining, isDisqualified, handleAutoSubmitAll]);
+    }, [contest, isDisqualified, handleAutoSubmitAll]);
 
-    // Proctoring & Fullscreen management
+    // Fixed Proctoring & Fullscreen management with Debouncing (Finding 5.2)
+    const triggerStrikeWarning = useCallback(async (message) => {
+        const now = Date.now();
+        // Debounce violation alerts within 1.5 seconds to prevent double strikes from tab changes
+        if (now - lastStrikeTimestampRef.current < 1500) return;
+        lastStrikeTimestampRef.current = now;
+
+        try {
+            const res = await API.post(`/contests/${id}/warning`);
+            const data = res.data;
+            setStrikesCount(data.strikesCount);
+            setWarningMessage(message || data.message);
+            setShowWarningModal(true);
+
+            if (data.disqualified) {
+                setIsDisqualified(true);
+                handleAutoSubmitAll("5 Proctoring Violations reached. You have been auto-submitted and disqualified.");
+            }
+        } catch (err) {
+            console.error("Warning notification failed:", err);
+        }
+    }, [id, handleAutoSubmitAll]);
+
     useEffect(() => {
         const enterFullscreen = async () => {
             try {
                 if (!document.fullscreenElement) {
                     await document.documentElement.requestFullscreen();
+                    setIsFullscreenActive(true);
                 }
             } catch (err) {
                 console.warn("Fullscreen request denied by browser policy:", err);
+                setIsFullscreenActive(false);
             }
         };
 
         enterFullscreen();
 
         const handleFullscreenChange = () => {
-            if (!document.fullscreenElement && !isDisqualified && !autoSubmitTriggeredRef.current) {
+            const inFull = !!document.fullscreenElement;
+            setIsFullscreenActive(inFull);
+
+            if (!inFull && !isDisqualified && !autoSubmitTriggeredRef.current) {
                 triggerStrikeWarning("You exited full screen mode! Please maintain full screen during the contest.");
             }
         };
@@ -218,7 +248,7 @@ function ContestWorkspace() {
             document.removeEventListener("fullscreenchange", handleFullscreenChange);
             document.removeEventListener("visibilitychange", handleVisibilityChange);
         };
-    }, [id, isDisqualified]);
+    }, [id, isDisqualified, triggerStrikeWarning]);
 
     useEffect(() => {
         if (problemsList.length > 0 && problemsList[activeProblemIndex]) {
@@ -276,23 +306,6 @@ function ContestWorkspace() {
 
         const cachedCode = codeCacheRef.current[activeProblemIndex]?.[activeLang];
         setCode(cachedCode !== undefined ? cachedCode : formatCodeString(getStarterForLanguage(problemObj, activeLang)));
-    };
-
-    const triggerStrikeWarning = async (message) => {
-        try {
-            const res = await API.post(`/contests/${id}/warning`);
-            const data = res.data;
-            setStrikesCount(data.strikesCount);
-            setWarningMessage(message || data.message);
-            setShowWarningModal(true);
-
-            if (data.disqualified) {
-                setIsDisqualified(true);
-                handleAutoSubmitAll("5 Proctoring Violations reached. You have been auto-submitted and disqualified.");
-            }
-        } catch (err) {
-            console.error("Warning notification failed:", err);
-        }
     };
 
     const formatCodeString = (rawCode) => {
@@ -464,6 +477,7 @@ function ContestWorkspace() {
         try {
             if (!document.fullscreenElement) {
                 await document.documentElement.requestFullscreen();
+                setIsFullscreenActive(true);
             }
         } catch (err) {
             console.warn("Fullscreen permission error:", err);
@@ -584,6 +598,11 @@ function ContestWorkspace() {
                 </div>
 
                 <div className="contest-proctor-hud">
+                    {!isFullscreenActive && (
+                        <button className="enter-fullscreen-btn" onClick={reEnableFullscreen}>
+                            <Maximize2 size={13} /> Fullscreen
+                        </button>
+                    )}
                     <div className="hud-metric-box timer-box">
                         <Clock size={14} className="text-red" />
                         <span className="timer-countdown">{formatTimeRemaining(timeRemaining)}</span>

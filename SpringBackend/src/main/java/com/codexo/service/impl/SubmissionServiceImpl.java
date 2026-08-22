@@ -14,6 +14,7 @@ import com.codexo.repository.SubmissionRepository;
 import com.codexo.repository.UserRepository;
 import com.codexo.service.CodeExecutionService;
 import com.codexo.service.SubmissionService;
+import com.codexo.util.JudgeOutputComparator;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -84,8 +85,8 @@ public class SubmissionServiceImpl implements SubmissionService {
         }
         String currentPrincipalEmail = auth.getName();
         User user = userRepository.findByEmail(currentPrincipalEmail)
-                .orElseGet(() -> userRepository.findByUsername(currentPrincipalEmail)
-                        .orElseThrow(() -> new ResourceNotFoundException("Authenticated user context not found")));
+                .or(() -> userRepository.findByUsername(currentPrincipalEmail))
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user context not found"));
 
         double timeLimit = 5.0;
         double memoryLimit = 256.0;
@@ -190,10 +191,7 @@ public class SubmissionServiceImpl implements SubmissionService {
                 continue;
             }
 
-            String normalizedExpected = normalizeJudgeOutput(expected);
-            String normalizedActual = normalizeJudgeOutput(actual);
-
-            if (!normalizedExpected.equals(normalizedActual)) {
+            if (!JudgeOutputComparator.isMatch(expected, actual)) {
                 currentCase.put("status", SubmissionStatus.WRONG_ANSWER.name());
                 if (finalStatus == SubmissionStatus.ACCEPTED) {
                     finalStatus = SubmissionStatus.WRONG_ANSWER;
@@ -263,11 +261,6 @@ public class SubmissionServiceImpl implements SubmissionService {
             case "COMPILATION_ERROR" -> SubmissionStatus.COMPILATION_ERROR;
             default -> SubmissionStatus.RUNTIME_ERROR;
         };
-    }
-
-    private String normalizeJudgeOutput(String output) {
-        if (output == null) return "";
-        return output.replace("\r\n", "\n").replace('\r', '\n').lines().map(String::stripTrailing).collect(Collectors.joining("\n")).strip();
     }
 
     private double getDoubleMetric(Map<String, Object> result, String key) {

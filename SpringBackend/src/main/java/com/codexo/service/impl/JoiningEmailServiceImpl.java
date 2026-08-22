@@ -3,6 +3,8 @@ package com.codexo.service.impl;
 import com.codexo.service.JoiningEmailService;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.scheduling.annotation.Async;
@@ -10,6 +12,8 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class JoiningEmailServiceImpl implements JoiningEmailService {
+
+    private static final Logger log = LoggerFactory.getLogger(JoiningEmailServiceImpl.class);
 
     private final JavaMailSender mailSender;
 
@@ -31,9 +35,11 @@ public class JoiningEmailServiceImpl implements JoiningEmailService {
             helper.setText(htmlContent, true);
 
             mailSender.send(message);
+            log.info("Successfully sent welcome email to {}", toEmail);
         } catch (MessagingException e) {
-            System.err.println("Failed to send joining kit email to: " + toEmail);
-            e.printStackTrace();
+            log.error("Failed to send joining kit email to: {}", toEmail, e);
+        } catch (Exception e) {
+            log.error("Unexpected error occurred while sending joining kit email to: {}", toEmail, e);
         }
     }
 

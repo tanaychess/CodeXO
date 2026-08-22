@@ -9,11 +9,13 @@ import com.codexo.exception.ResourceNotFoundException;
 import com.codexo.repository.UserRepository;
 import com.codexo.security.JwtUtil;
 import com.codexo.service.AuthService;
-import com.codexo.service.JoiningEmailService; 
+import com.codexo.service.JoiningEmailService;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.google.api.client.http.javanet.NetHttpTransport;
 import com.google.api.client.json.gson.GsonFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
@@ -22,17 +24,24 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.Optional;
 import java.util.Random;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AuthServiceImpl implements AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthServiceImpl.class);
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final JavaMailSender mailSender;
-    private final JoiningEmailService joiningEmailService; // Added
+    private final JoiningEmailService joiningEmailService;
+
+    private static final int MAX_OTP_ATTEMPTS = 5;
+    private final ConcurrentHashMap<String, Integer> failedOtpAttempts = new ConcurrentHashMap<>();
 
     @Value("${google.client.id:YOUR_GOOGLE_CLIENT_ID}")
     private String googleClientId;
@@ -42,7 +51,7 @@ public class AuthServiceImpl implements AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtUtil = jwtUtil;
         this.mailSender = mailSender;
-        this.joiningEmailService = joiningEmailService; // Initialized
+        this.joiningEmailService = joiningEmailService;
     }
 
     @Override
@@ -156,41 +165,58 @@ public class AuthServiceImpl implements AuthService {
 
     @Override
     public void sendForgotPasswordOtp(String email) {
-        User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new ResourceNotFoundException("No account found with email: " + email));
+        Optional<User> userOpt = userRepository.findByEmail(email);
+        if (userOpt.isEmpty()) {
+            log.info("Password reset requested for non-existent email: {}", email);
+            return;
+        }
 
+        User user = userOpt.get();
         String otp = String.format("%06d", new Random().nextInt(900000) + 100000);
         user.setResetOtp(otp);
-        user.setOtpExpiry(LocalDateTime.now().plusMinutes(10)); 
+        user.setOtpExpiry(LocalDateTime.now().plusMinutes(10));
         userRepository.save(user);
 
-        SimpleMailMessage mailMessage = new SimpleMailMessage();
-        mailMessage.setTo(email);
-        mailMessage.setSubject("CodeXO Password Reset OTP");
-        mailMessage.setText("Your Password Reset OTP is: " + otp + "\n\nThis OTP is valid for 10 minutes.");
-        mailSender.send(mailMessage);
+        failedOtpAttempts.remove(email.toLowerCase());
+
+        try {
+            SimpleMailMessage mailMessage = new SimpleMailMessage();
+            mailMessage.setTo(email);
+            mailMessage.setSubject("CodeXO Password Reset OTP");
+            mailMessage.setText("Your Password Reset OTP is: " + otp + "\n\nThis OTP is valid for 10 minutes.");
+            mailSender.send(mailMessage);
+        } catch (Exception e) {
+            log.error("Failed to send password reset email to {}", email, e);
+        }
     }
 
     @Override
     public void resetPassword(ResetPasswordRequest request) {
+        String emailKey = request.getEmail().toLowerCase();
+        int attempts = failedOtpAttempts.getOrDefault(emailKey, 0);
+        if (attempts >= MAX_OTP_ATTEMPTS) {
+            throw new InvalidCredentialsException("Too many failed attempts. Please request a new OTP.");
+        }
+
         User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+                .orElseThrow(() -> new InvalidCredentialsException("Invalid OTP Code or email"));
 
         if (user.getResetOtp() == null || !user.getResetOtp().equals(request.getOtp())) {
+            failedOtpAttempts.put(emailKey, attempts + 1);
             throw new InvalidCredentialsException("Invalid OTP Code");
         }
 
-        if (user.getOtpExpiry().isBefore(LocalDateTime.now())) {
+        if (user.getOtpExpiry() == null || user.getOtpExpiry().isBefore(LocalDateTime.now())) {
             throw new InvalidCredentialsException("OTP has expired. Please request a new one.");
         }
 
         user.setPassword(passwordEncoder.encode(request.getNewPassword()));
         user.setResetOtp(null);
         user.setOtpExpiry(null);
-        
         user.setTokenVersion(user.getTokenVersion() != null ? user.getTokenVersion() + 1L : 1L);
         
         userRepository.save(user);
+        failedOtpAttempts.remove(emailKey);
     }
 
     private UserDto mapToDto(User user) {

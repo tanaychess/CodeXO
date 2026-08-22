@@ -6,7 +6,6 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -34,21 +33,14 @@ public class FileStorageManager {
                     PosixFilePermission.OWNER_WRITE,
                     PosixFilePermission.OWNER_EXECUTE,
                     PosixFilePermission.GROUP_READ,
-                    PosixFilePermission.GROUP_WRITE,
-                    PosixFilePermission.GROUP_EXECUTE,
-                    PosixFilePermission.OTHERS_READ,
-                    PosixFilePermission.OTHERS_WRITE,
-                    PosixFilePermission.OTHERS_EXECUTE
+                    PosixFilePermission.GROUP_EXECUTE
             );
 
     private static final Set<PosixFilePermission> FILE_PERMISSIONS =
             EnumSet.of(
                     PosixFilePermission.OWNER_READ,
                     PosixFilePermission.OWNER_WRITE,
-                    PosixFilePermission.GROUP_READ,
-                    PosixFilePermission.GROUP_WRITE,
-                    PosixFilePermission.OTHERS_READ,
-                    PosixFilePermission.OTHERS_WRITE
+                    PosixFilePermission.GROUP_READ
             );
 
     private final Path rootLocation;
@@ -56,7 +48,6 @@ public class FileStorageManager {
     public FileStorageManager(@Value("${codexo.sandbox.root:../codexo_submissions}") String sandboxRoot) {
         Path configuredPath = Paths.get(sandboxRoot).toAbsolutePath().normalize();
         
-        // If '../codexo_submissions' was passed but we ran from root instead of SpringBackend/
         if (!Files.exists(configuredPath.getParent()) && Paths.get("codexo_submissions").toFile().exists()) {
             this.rootLocation = Paths.get("codexo_submissions").toAbsolutePath().normalize();
         } else {

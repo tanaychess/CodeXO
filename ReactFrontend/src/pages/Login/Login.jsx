@@ -61,12 +61,6 @@ function Login() {
             const response = await loginUser(formData);
             
             if (response.data && response.data.user) {
-                // IMPORTANT FIX: Extract and save the JWT token so the dashboard can use it
-                const token = response.data.token || response.data.accessToken || response.data.jwt || response.data.user.token;
-                if (token) {
-                    localStorage.setItem("token", token);
-                }
-
                 login(response.data.user);
                 triggerToast(response.data.message || "Welcome back!", "success");
 
@@ -95,12 +89,6 @@ function Login() {
             const res = await googleLoginUser(credentialResponse.credential);
             
             if (res.data && res.data.user) {
-                // IMPORTANT FIX: Extract and save the JWT token for Google login as well
-                const token = res.data.token || res.data.accessToken || res.data.jwt || res.data.user.token;
-                if (token) {
-                    localStorage.setItem("token", token);
-                }
-
                 login(res.data.user);
                 triggerToast("Google sign-in successful!", "success");
                 
@@ -129,7 +117,7 @@ function Login() {
         try {
             await forgotPassword(forgotEmail);
             setOtpSent(true);
-            triggerToast("OTP has been sent to your email!", "success");
+            triggerToast("If that email exists, an OTP has been sent!", "success");
         } catch (err) {
             triggerToast(err.response?.data?.message || "Failed to send OTP.", "error");
         } finally {

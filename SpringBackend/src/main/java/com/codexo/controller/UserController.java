@@ -3,7 +3,9 @@ package com.codexo.controller;
 import com.codexo.dto.UpdateUserDto;
 import com.codexo.dto.UserDto;
 import com.codexo.entity.User;
+import com.codexo.exception.ResourceNotFoundException;
 import com.codexo.repository.UserRepository;
+import com.codexo.security.AccessGuard;
 import com.codexo.service.UserService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -36,12 +38,13 @@ public class UserController {
 
     @GetMapping("/{id}")
     public ResponseEntity<UserDto> getUserById(@PathVariable Long id, Authentication authentication) {
-        String currentUsername = authentication.getName();
         UserDto targetUser = userService.getUserById(id);
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ADMIN"));
 
-        if (!isAdmin && !targetUser.getUsername().equalsIgnoreCase(currentUsername) && !targetUser.getEmail().equalsIgnoreCase(currentUsername)) {
+        boolean isAllowed = AccessGuard.isAdmin(authentication)
+                || AccessGuard.isSelf(authentication, targetUser.getUsername())
+                || AccessGuard.isSelf(authentication, targetUser.getEmail());
+
+        if (!isAllowed) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
@@ -56,13 +59,13 @@ public class UserController {
 
     @PutMapping("/{id}")
     public ResponseEntity<UserDto> updateUser(@PathVariable Long id, @RequestBody UpdateUserDto updateDto, Authentication authentication) {
-
-        String currentUsername = authentication.getName();
         UserDto targetUser = userService.getUserById(id);
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ADMIN"));
-        
-        if (!isAdmin && !targetUser.getUsername().equals(currentUsername) && !targetUser.getEmail().equals(currentUsername)) {
+
+        boolean isAllowed = AccessGuard.isAdmin(authentication)
+                || AccessGuard.isSelf(authentication, targetUser.getUsername())
+                || AccessGuard.isSelf(authentication, targetUser.getEmail());
+
+        if (!isAllowed) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
@@ -84,7 +87,6 @@ public class UserController {
         userDto.setDegree(updateDto.getDegree());
         userDto.setGraduationYear(updateDto.getGraduationYear());
         userDto.setSkills(updateDto.getSkills());
-        
         userDto.setOrganizationDetails(updateDto.getOrganizationDetails());
 
         return ResponseEntity.ok(userService.updateUser(id, userDto));
@@ -93,16 +95,17 @@ public class UserController {
     @PostMapping("/{id}/apply-host")
     public ResponseEntity<?> applyForHost(@PathVariable Long id, @RequestBody Map<String, String> payload, Authentication authentication) {
         User user = userRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("User not found"));
-        
-        String currentUsername = authentication.getName();
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ADMIN"));
-        
-        if (!isAdmin && !user.getEmail().equalsIgnoreCase(currentUsername) && !user.getUsername().equalsIgnoreCase(currentUsername)) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", "Unauthorized to apply on behalf of this user."));
+                .orElseThrow(() -> new ResourceNotFoundException("User not found with id: " + id));
+
+        boolean isAllowed = AccessGuard.isAdmin(authentication)
+                || AccessGuard.isSelf(authentication, user.getUsername())
+                || AccessGuard.isSelf(authentication, user.getEmail());
+
+        if (!isAllowed) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("message", "Unauthorized to apply on behalf of this user."));
         }
-        
+
         String orgDetails = payload.get("organizationDetails");
         if (orgDetails != null && !orgDetails.trim().isEmpty()) {
             user.setOrganizationDetails(orgDetails);

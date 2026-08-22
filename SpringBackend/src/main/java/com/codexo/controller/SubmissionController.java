@@ -1,12 +1,18 @@
 package com.codexo.controller;
 
 import com.codexo.dto.SubmissionDto;
+import com.codexo.dto.UserDto;
+import com.codexo.entity.TestCase;
+import com.codexo.entity.User;
+import com.codexo.enums.Language;
+import com.codexo.exception.ResourceNotFoundException;
 import com.codexo.repository.ProblemRepository;
+import com.codexo.repository.UserRepository;
+import com.codexo.security.AccessGuard;
 import com.codexo.service.CodeExecutionService;
 import com.codexo.service.SubmissionService;
 import com.codexo.service.UserService;
-import com.codexo.enums.Language;
-import com.codexo.entity.TestCase;
+import com.codexo.util.JudgeOutputComparator;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -20,9 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 
-import com.codexo.repository.UserRepository;
-import com.codexo.entity.User;
-
 @RestController
 @RequestMapping("/api/submissions")
 public class SubmissionController {
@@ -35,8 +38,8 @@ public class SubmissionController {
 
     public SubmissionController(SubmissionService submissionService, 
                                 ProblemRepository problemRepository, 
-                                CodeExecutionService codeExecutionService,
-                                UserService userService,
+                                CodeExecutionService codeExecutionService, 
+                                UserService userService, 
                                 UserRepository userRepository) {
         this.submissionService = submissionService;
         this.problemRepository = problemRepository;
@@ -53,13 +56,13 @@ public class SubmissionController {
 
     @GetMapping("/user/{userId}")
     public ResponseEntity<List<SubmissionDto>> getSubmissionsByUser(@PathVariable Long userId, Authentication authentication) {
+        UserDto targetUser = userService.getUserById(userId);
 
-        String currentUsername = authentication.getName();
-        var targetUser = userService.getUserById(userId);
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ADMIN"));
+        boolean isAllowed = AccessGuard.isAdmin(authentication)
+                || AccessGuard.isSelf(authentication, targetUser.getUsername())
+                || AccessGuard.isSelf(authentication, targetUser.getEmail());
 
-        if (!isAdmin && !targetUser.getUsername().equals(currentUsername) && !targetUser.getEmail().equals(currentUsername)) {
+        if (!isAllowed) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
@@ -73,18 +76,18 @@ public class SubmissionController {
 
     @GetMapping("/{id}")
     public ResponseEntity<SubmissionDto> getSubmission(@PathVariable Long id, Authentication authentication) {
-
         SubmissionDto submission = submissionService.getSubmissionById(id);
         if (submission == null) {
             return ResponseEntity.notFound().build();
         }
 
-        String currentUsername = authentication.getName();
-        var owner = userService.getUserById(submission.getUserId());
-        boolean isAdmin = authentication.getAuthorities().stream()
-                .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN") || a.getAuthority().equals("ADMIN"));
+        UserDto owner = userService.getUserById(submission.getUserId());
 
-        if (!isAdmin && !owner.getUsername().equals(currentUsername) && !owner.getEmail().equals(currentUsername)) {
+        boolean isAllowed = AccessGuard.isAdmin(authentication)
+                || AccessGuard.isSelf(authentication, owner.getUsername())
+                || AccessGuard.isSelf(authentication, owner.getEmail());
+
+        if (!isAllowed) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
 
@@ -111,11 +114,23 @@ public class SubmissionController {
             return ResponseEntity.badRequest().body(Map.of("error", "Missing required payload variables (problemId, language, or code)."));
         }
 
-        String problemId = requestBody.get("problemId").toString();
-        String language = requestBody.get("language").toString();
+        Long parsedProblemId;
+        try {
+            parsedProblemId = Long.parseLong(requestBody.get("problemId").toString().trim());
+        } catch (NumberFormatException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid problemId format. Expected a numeric ID."));
+        }
+
+        String language = requestBody.get("language").toString().trim();
+        try {
+            Language.valueOf(language.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Unsupported programming language: " + language));
+        }
+
         String code = requestBody.get("code").toString();
 
-        return problemRepository.findByIdWithTestCases(Long.parseLong(problemId)).map(problem -> {
+        return problemRepository.findByIdWithTestCases(parsedProblemId).map(problem -> {
             var systemTestCases = problem.getTestCases();
             if (systemTestCases == null || systemTestCases.isEmpty()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "No test cases configured for this problem."));
@@ -164,10 +179,7 @@ public class SubmissionController {
                     String caseStatus = currentCase.getOrDefault("status", "SUCCESS").toString();
                     
                     if ("SUCCESS".equals(caseStatus)) {
-                        String normExpected = expected.replace("\\n", " ").replaceAll("\\s+", " ").trim();
-                        String normActual = actual.replace("\\n", " ").replaceAll("\\s+", " ").trim();
-
-                        if (!normExpected.equals(normActual)) {
+                        if (!JudgeOutputComparator.isMatch(expected, actual)) {
                             currentCase.put("status", "WRONG_ANSWER");
                             if ("ACCEPTED".equals(globalVerdict)) {
                                 globalVerdict = "WRONG_ANSWER";
@@ -193,26 +205,37 @@ public class SubmissionController {
 
     @PostMapping("/submit")
     public ResponseEntity<?> submitCodeSnippet(@RequestBody Map<String, Object> requestBody, Authentication authentication) {
-        if (requestBody.get("problemId") == null || requestBody.get("language") == null || 
-            requestBody.get("code") == null) {
+        if (requestBody.get("problemId") == null || requestBody.get("language") == null || requestBody.get("code") == null) {
             return ResponseEntity.badRequest().body(Map.of("error", "Missing required payload variables (problemId, language, or code)."));
+        }
+
+        Long parsedProblemId;
+        try {
+            parsedProblemId = Long.parseLong(requestBody.get("problemId").toString().trim());
+        } catch (NumberFormatException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid problemId format. Expected a numeric ID."));
+        }
+
+        String langStr = requestBody.get("language").toString().toUpperCase().trim();
+        Language parsedLang;
+        try {
+            parsedLang = Language.valueOf(langStr);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Unsupported programming language: " + langStr));
         }
 
         String currentUsername = authentication.getName();
         User currentUser = userRepository.findByEmail(currentUsername)
-                .orElseGet(() -> userRepository.findByUsername(currentUsername)
-                        .orElseThrow(() -> new RuntimeException("Authenticated user profile not found.")));
+                .or(() -> userRepository.findByUsername(currentUsername))
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user profile not found."));
 
         SubmissionDto submissionDto = new SubmissionDto();
-        submissionDto.setProblemId(Long.parseLong(requestBody.get("problemId").toString()));
+        submissionDto.setProblemId(parsedProblemId);
         submissionDto.setUserId(currentUser.getId()); 
-        
-        String langStr = requestBody.get("language").toString().toUpperCase().trim();
-        submissionDto.setLanguage(Language.valueOf(langStr));
-        
+        submissionDto.setLanguage(parsedLang);
         submissionDto.setSourceCode(requestBody.get("code").toString());
 
-    	SubmissionDto processedSubmission = submissionService.createSubmission(submissionDto);
+        SubmissionDto processedSubmission = submissionService.createSubmission(submissionDto);
         return new ResponseEntity<>(processedSubmission, HttpStatus.CREATED);
     }
 }

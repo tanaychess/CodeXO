@@ -22,6 +22,9 @@ public class Contest {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Version
+    private Long version;
+
     @Column(nullable = false)
     private String title;
 
@@ -117,7 +120,6 @@ public class Contest {
         @Column(name = "last_attempt_at")
         private LocalDateTime lastAttemptAt;
 
-        // NEW FIELD FOR UNIQUE PASSWORD
         @Column(name = "contest_password")
         private String contestPassword; 
     }

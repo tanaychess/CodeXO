@@ -9,17 +9,6 @@ const API = axios.create({
   },
 });
 
-API.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem("token");
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
-
 API.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -107,10 +96,16 @@ export const resolveAssetUrl = (path) => {
   if (!path) return "";
   if (path.startsWith("http://") || path.startsWith("https://")) return path; 
 
-  const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
-  const serverOrigin = apiBase.replace(/\/api\/?$/, "");
+  const rawBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
+  let serverOrigin = "";
+  try {
+    const url = new URL(rawBase, window.location.origin);
+    serverOrigin = url.origin;
+  } catch {
+    serverOrigin = rawBase.replace(/\/api\/?$/, "");
+  }
+
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  
   return `${serverOrigin}${normalizedPath}`;
 };
 

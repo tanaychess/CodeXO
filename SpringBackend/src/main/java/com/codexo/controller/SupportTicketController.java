@@ -1,11 +1,16 @@
 package com.codexo.controller;
 
 import com.codexo.dto.SupportTicketDto;
+import com.codexo.entity.User;
+import com.codexo.exception.ResourceNotFoundException;
+import com.codexo.repository.UserRepository;
+import com.codexo.security.AccessGuard;
 import com.codexo.service.SupportTicketService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -16,15 +21,30 @@ import java.util.List;
 public class SupportTicketController {
 
     private final SupportTicketService supportTicketService;
-    
+    private final UserRepository userRepository;
+
     @PostMapping
-    public ResponseEntity<SupportTicketDto> createTicket(@RequestBody SupportTicketDto ticketDto) {
+    public ResponseEntity<SupportTicketDto> createTicket(@RequestBody SupportTicketDto ticketDto, Authentication auth) {
+        User currentUser = userRepository.findByEmail(auth.getName())
+                .or(() -> userRepository.findByUsername(auth.getName()))
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found"));
+
+        ticketDto.setUserId(currentUser.getId());
+        
         SupportTicketDto createdTicket = supportTicketService.createTicket(ticketDto);
         return new ResponseEntity<>(createdTicket, HttpStatus.CREATED);
     }
 
     @GetMapping("/user/{userId}")
-    public ResponseEntity<List<SupportTicketDto>> getUserTickets(@PathVariable Long userId) {
+    public ResponseEntity<List<SupportTicketDto>> getUserTickets(@PathVariable Long userId, Authentication auth) {
+        User currentUser = userRepository.findByEmail(auth.getName())
+                .or(() -> userRepository.findByUsername(auth.getName()))
+                .orElseThrow(() -> new ResourceNotFoundException("Authenticated user not found"));
+
+        if (!AccessGuard.isSelfOrAdmin(auth, userId, currentUser.getId())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+
         return ResponseEntity.ok(supportTicketService.getTicketsByUserId(userId));
     }
 
@@ -45,8 +65,8 @@ public class SupportTicketController {
     @PutMapping("/admin/{id}/resolve")
     @PreAuthorize("hasAnyAuthority('ROLE_ADMIN', 'ADMIN')") 
     public ResponseEntity<SupportTicketDto> resolveTicket(
-            @PathVariable Long id,
-            @RequestParam String status,
+            @PathVariable Long id, 
+            @RequestParam String status, 
             @RequestParam(required = false) String response) {
         return ResponseEntity.ok(supportTicketService.resolveTicket(id, status, response));
     }
