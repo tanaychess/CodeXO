@@ -82,7 +82,6 @@ public class ContestDto {
         private boolean hidden;
     }
     
-    // NEW DTO: Holds detailed status for each invite
     @Getter
     @Setter
     @NoArgsConstructor
@@ -112,11 +111,15 @@ public class ContestDto {
         private String hostUsername;
         private List<Long> problemIds;
         private List<CustomProblemDto> customProblems;
-        private List<String> invitedEmails; // Kept for backwards compatibility 
-        private List<InviteDto> invitedCandidatesDetails; // New detailed status list
+        private List<String> invitedEmails;
+        private List<InviteDto> invitedCandidatesDetails;
         private int totalParticipants;
         private String status; 
         private boolean hasAttempted;
+
+        private LocalDateTime userStartedAt;
+        private LocalDateTime userEndTime;
+        private Long remainingSeconds;
     }
 
     @Getter

@@ -23,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -247,7 +248,7 @@ public class ContestService {
                     .username(p.getUsername())
                     .score(p.getScore())
                     .warningStrikes(isHost ? p.getWarningStrikes() : 0)
-                    .autoSubmitted(isHost ? p.isAutoSubmitted() : false)
+                    .autoSubmitted(isHost && p.isAutoSubmitted())
                     .rank(i + 1)
                     .problemsSolved((int) problemsSolved)
                     .avgExecutionTime(avgExecutionTime)
@@ -438,10 +439,10 @@ public class ContestService {
                     
                     String durationTxt = durationMinutes != null ? durationMinutes + " minutes" : "No time limit";
                     msg.setText("You have been invited to participate in the contest: " + title + 
-                                "\n\n" + description +
-                                "\nDuration: " + durationTxt +
-                                "\nStarts: " + startTime.toString() +
-                                "\n\nYour Unique Private Contest Password: " + password +
+                                "\n\n" + description + 
+                                "\nDuration: " + durationTxt + 
+                                "\nStarts: " + startTime.toString() + 
+                                "\n\nYour Unique Private Contest Password: " + password + 
                                 "\n\nPlease login to CodeXO to participate.");
                     
                     mailSender.send(msg);
@@ -527,12 +528,32 @@ public class ContestService {
         }
 
         boolean hasAttempted = false;
+        LocalDateTime userStartedAt = null;
+        LocalDateTime userEndTime = c.getEndTime();
+        Long remainingSeconds = null;
+
         if (currentUserId != null) {
-            hasAttempted = c.getParticipants().stream()
+            Optional<Contest.ParticipantState> participantOpt = c.getParticipants().stream()
                     .filter(p -> p.getUserId().equals(currentUserId))
-                    .map(Contest.ParticipantState::isCompleted)
-                    .findFirst()
-                    .orElse(false);
+                    .findFirst();
+
+            if (participantOpt.isPresent()) {
+                Contest.ParticipantState p = participantOpt.get();
+                hasAttempted = p.isCompleted();
+                userStartedAt = p.getStartedAt();
+
+                if (userStartedAt != null && c.getDurationMinutes() != null && c.getDurationMinutes() > 0) {
+                    LocalDateTime calculatedEnd = userStartedAt.plusMinutes(c.getDurationMinutes());
+                    userEndTime = calculatedEnd.isBefore(c.getEndTime()) ? calculatedEnd : c.getEndTime();
+                }
+
+                if (!hasAttempted) {
+                    long diff = Duration.between(now, userEndTime).getSeconds();
+                    remainingSeconds = Math.max(0L, diff);
+                } else {
+                    remainingSeconds = 0L;
+                }
+            }
         }
 
         List<Long> pIds = c.getLibraryProblems().stream().map(Problem::getId).collect(Collectors.toList());
@@ -595,6 +616,9 @@ public class ContestService {
                 .totalParticipants(c.getParticipants().size())
                 .status(status)
                 .hasAttempted(hasAttempted)
+                .userStartedAt(userStartedAt)
+                .userEndTime(userEndTime)
+                .remainingSeconds(remainingSeconds)
                 .build();
     }
 

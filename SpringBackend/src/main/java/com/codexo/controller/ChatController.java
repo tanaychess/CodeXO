@@ -3,9 +3,11 @@ package com.codexo.controller;
 import com.codexo.dto.ChatRequest;
 import com.codexo.service.ChatService;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 @RestController
@@ -20,17 +22,18 @@ public class ChatController {
 
     @PostMapping("/ask")
     public CompletableFuture<ResponseEntity<String>> askQuestion(@RequestBody ChatRequest request, Authentication authentication) {
-        try {
-            String identity = authentication.getName(); 
-            boolean isAdmin = authentication.getAuthorities().stream()
-                    .anyMatch(a -> a.getAuthority().equals("ROLE_ADMIN"));
+        String identity = authentication != null ? authentication.getName() : "anonymous";
+        boolean isAdmin = authentication != null && authentication.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()));
 
-            return chatService.processChat(request.getQuestion(), identity, isAdmin)
-                    .thenApply(ResponseEntity::ok)
-                    .exceptionally(e -> ResponseEntity.ok("⚠️ System Diagnostic: " + e.getMessage()));
-                    
-        } catch (Exception e) {
-            return CompletableFuture.completedFuture(ResponseEntity.ok("⚠️ System Diagnostic: " + e.getMessage()));
-        }
+        return chatService.processChat(request.getQuestion(), identity, isAdmin)
+                .thenApply(ResponseEntity::ok)
+                .exceptionally(e -> ResponseEntity.ok("⚠️ System Diagnostic: " + e.getMessage()));
+    }
+
+    @GetMapping("/health")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> checkHealth() {
+        return ResponseEntity.ok(chatService.checkChatHealth());
     }
 }

@@ -5,6 +5,7 @@ import com.codexo.repository.SubmissionRepository;
 import com.codexo.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,7 +26,7 @@ public class ChatService {
 
     private static final Logger log = LoggerFactory.getLogger(ChatService.class);
 
-    @Value("${gemini.api.key}")
+    @Value("${gemini.api.key:}")
     private String geminiApiKey;
 
     private final UserRepository userRepository;
@@ -33,24 +34,16 @@ public class ChatService {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
-    // Active, REAL production Gemini models ordered by capability/availability.
-    // Google's API itself confirmed via error response that gemini-2.5-flash,
-    // gemini-2.0-flash, and gemini-1.5-flash are all retired/no longer
-    // available, and recommends gemini-3.6-flash as the current model.
     private static final String[] MODEL_FALLBACK_CHAIN = {
-        "gemini-3.6-flash",       // Primary: current stable workhorse model
-        "gemini-3.5-flash",       // Secondary: prior stable Gemini 3 model
-        "gemini-3.5-flash-lite"   // Tertiary: lighter/cheaper fallback
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite"
     };
 
     public ChatService(UserRepository userRepository, SubmissionRepository submissionRepository) {
         this.userRepository = userRepository;
         this.submissionRepository = submissionRepository;
 
-        // IMPORTANT: without explicit timeouts, RestTemplate can hang
-        // indefinitely on a slow/unreachable model, which — combined with a
-        // multi-model fallback chain — easily exceeds the frontend's 15s
-        // axios timeout. Keep these short so a bad model fails fast.
         org.springframework.http.client.SimpleClientHttpRequestFactory factory =
                 new org.springframework.http.client.SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(4000);
@@ -58,6 +51,54 @@ public class ChatService {
         this.restTemplate = new RestTemplate(factory);
 
         this.objectMapper = new ObjectMapper();
+    }
+
+    @PostConstruct
+    public void validateApiKeyFormatOnStartup() {
+        if (geminiApiKey == null || geminiApiKey.isBlank()) {
+            log.warn("CRITICAL: gemini.api.key is not configured in properties/environment.");
+            return;
+        }
+
+        if (geminiApiKey.startsWith("AQ.")) {
+            log.warn("WARNING: Detected 'AQ.' prefix in gemini.api.key. Google's REST endpoint (generativelanguage.googleapis.com) may return 401 UNAUTHENTICATED (ACCESS_TOKEN_TYPE_UNSUPPORTED). Use a standard 'AIzaSy' key from AI Studio if available.");
+        } else if (!geminiApiKey.startsWith("AIzaSy")) {
+            log.info("Non-standard Gemini API key prefix detected: {}", geminiApiKey.substring(0, Math.min(6, geminiApiKey.length())));
+        } else {
+            log.info("Gemini API key configured with standard AIzaSy format.");
+        }
+    }
+
+    public Map<String, Object> checkChatHealth() {
+        Map<String, Object> health = new HashMap<>();
+        if (geminiApiKey == null || geminiApiKey.isBlank()) {
+            health.put("status", "DOWN");
+            health.put("reason", "Missing API Key");
+            return health;
+        }
+
+        health.put("keyPrefix", geminiApiKey.substring(0, Math.min(6, geminiApiKey.length())) + "...");
+        health.put("configuredModels", MODEL_FALLBACK_CHAIN);
+
+        try {
+            String testResponse = callGeminiModel(MODEL_FALLBACK_CHAIN[0], "Ping test: reply with 'PONG'", false);
+            if (testResponse != null && !testResponse.isBlank()) {
+                health.put("status", "UP");
+                health.put("primaryModelResponse", testResponse);
+            } else {
+                health.put("status", "DEGRADED");
+                health.put("reason", "Empty response from primary model");
+            }
+        } catch (HttpClientErrorException.Unauthorized e) {
+            health.put("status", "DOWN");
+            health.put("reason", "401 Unauthorized - Key format rejected or invalid");
+            health.put("details", e.getResponseBodyAsString());
+        } catch (Exception e) {
+            health.put("status", "DOWN");
+            health.put("reason", e.getMessage());
+        }
+
+        return health;
     }
 
     @Async
@@ -146,9 +187,6 @@ public class ChatService {
         
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
-        // Only retry on the last model in the chain, and only once, with a
-        // short backoff — otherwise 3 models x 2 attempts x 1s+ backoff can
-        // still blow past the frontend's timeout.
         int maxAttempts = isLastModel ? 2 : 1;
         long backoffMillis = 500L;
 
@@ -198,7 +236,12 @@ public class ChatService {
                 backoffMillis *= 2; 
 
             } catch (HttpClientErrorException e) {
-                log.error("Client error (4xx) on model {}: Status={}, Response={}", model, e.getStatusCode(), e.getResponseBodyAsString());
+                if (e.getStatusCode() == HttpStatus.UNAUTHORIZED || e.getStatusCode() == HttpStatus.FORBIDDEN) {
+                    log.error("Gemini Auth Failure (401/403) on model {}. Status: {}, Response: {}. Check if key starts with AQ. or needs renewal.",
+                            model, e.getStatusCode(), e.getResponseBodyAsString());
+                } else {
+                    log.error("Client error (4xx) on model {}: Status={}, Response={}", model, e.getStatusCode(), e.getResponseBodyAsString());
+                }
                 return null;
                 
             } catch (Exception e) {

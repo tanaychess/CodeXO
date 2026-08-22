@@ -9,7 +9,6 @@ const API = axios.create({
   },
 });
 
-
 API.interceptors.request.use(
   (config) => {
     const token = localStorage.getItem("token");
@@ -29,14 +28,13 @@ API.interceptors.response.use(
     }
     
     if (error.response && error.response.status === 401) {
-      console.error("🚨 401 Unauthorized triggered by:", error.config.url);
+      console.error("🚨 401 Unauthorized triggered by:", error.config?.url);
       
       localStorage.removeItem("user");
-      // SECURITY FIX 2.1: Removed localStorage.removeItem("token") logic
       
       if (window.location.pathname !== "/login") {
         setTimeout(() => {
-            window.location.href = "/login";
+          window.location.href = "/login";
         }, 1500); 
       }
     }
@@ -92,9 +90,11 @@ export const fetchAllCertificatesAdmin = () =>
 export const verifyCertificate = (hash) =>
   API.get(`/certificates/public/verify/${hash}`);
 
-
+// Chatbot Endpoints
 export const askChatBot = (question) =>
   API.post("/chat/ask", { question }, { timeout: 35000 });
+export const fetchChatHealth = () =>
+  API.get("/chat/health");
 
 // Course & MCQ Endpoints
 export const fetchActiveCourses = () => API.get("/courses");
@@ -105,12 +105,10 @@ export const submitCourseQuiz = (courseId, userAnswersMap) =>
 
 export const resolveAssetUrl = (path) => {
   if (!path) return "";
-  if (path.startsWith("http")) return path; 
+  if (path.startsWith("http://") || path.startsWith("https://")) return path; 
 
   const apiBase = import.meta.env.VITE_API_BASE_URL || "http://localhost:8080/api";
-  
   const serverOrigin = apiBase.replace(/\/api\/?$/, "");
-  
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   
   return `${serverOrigin}${normalizedPath}`;

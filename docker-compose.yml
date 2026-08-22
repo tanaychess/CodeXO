@@ -1,4 +1,3 @@
-# docker-compose.yml
 version: '3.8'
 
 services:
@@ -9,18 +8,19 @@ services:
     container_name: codexo-sandbox
     restart: unless-stopped
     
-    network_mode: none                 # NO INTERNET: Prevents downloading malware or DDOSing others
+    network_mode: none                 # NO INTERNET: Prevents downloading malware or network abuse
     pids_limit: 64                     # NO FORK BOMBS: Limits number of processes the code can spawn
-    mem_limit: 1024m                   # NO OOM CRASHES: Limits total container RAM
-    cpus: 1.0                          # NO CPU HOGGING: Restricts to 1 CPU core
+    mem_limit: 1024m                   # Container-level OOM ceiling
+    cpus: 1.0                          # Restricts sandbox to 1 CPU core
     cap_drop:
-      - ALL                            # DROPS LINUX CAPABILITIES: Restricts kernel-level exploits
+      - ALL                            # Restricts kernel-level exploits
     security_opt:
-      - no-new-privileges:true         # NO ESCALATION: Prevents the use of sudo or suid binaries
-    read_only: true                    # READ ONLY: Prevents modifying system files
+      - no-new-privileges:true         # Prevents privilege escalation / sudo
+    read_only: true                    # Prevents modifying system binaries
     tmpfs:
-      - /tmp                           # Compilers need a writable /tmp to function
-      - /home/sandboxuser              # Needed for some Node/Python temp operations
-
+      - /tmp:rw,exec,size=256m         # Writable temp for compilers (javac/g++)
+      - /home/sandboxuser:rw,exec,size=128m
+    
     volumes:
-      - /codexo_submissions:/codexo_submissions
+      # Map the project submissions folder into the sandbox container
+      - ./codexo_submissions:/codexo_submissions:rw

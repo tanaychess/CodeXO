@@ -2,10 +2,14 @@ package com.codexo.service.impl;
 
 import com.codexo.service.CodeExecutionService;
 import com.codexo.util.FileStorageManager;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -14,19 +18,31 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 public class CodeExecutionServiceImpl implements CodeExecutionService {
 
-    private static final String SANDBOX_CONTAINER = "codexo-sandbox";
+    private static final Logger log = LoggerFactory.getLogger(CodeExecutionServiceImpl.class);
 
+    private static final String SANDBOX_CONTAINER = "codexo-sandbox";
     private static final String SANDBOX_ROOT = "/codexo_submissions";
 
     private static final long COMPILATION_TIMEOUT_SECONDS = 20L;
     private static final long HOST_WATCHDOG_GRACE_MILLIS = 3000L;
+    private static final int MAX_OUTPUT_BYTES = 64 * 1024; 
+    private static final int MAX_CONCURRENT_EXECUTIONS = 8;
 
+    private static final Pattern JAVA_CLASS_PATTERN = Pattern.compile(
+            "^(?:public\\s+)?(?:final\\s+|abstract\\s+)?class\\s+([A-Za-z0-9_]+)",
+            Pattern.MULTILINE
+    );
+
+    private final Semaphore executionLimiter = new Semaphore(MAX_CONCURRENT_EXECUTIONS, true);
     private final FileStorageManager fileStorageManager;
 
     public CodeExecutionServiceImpl(FileStorageManager fileStorageManager) {
@@ -57,6 +73,7 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
 
         StringBuilder combinedOutput = new StringBuilder();
         Path sourceFilePath = null;
+        boolean semaphoreAcquired = false;
 
         try {
             sourceFilePath = fileStorageManager.createTempFile(compiledPayloadCode, normalizedLanguage, "");
@@ -74,6 +91,17 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
             Path compileStderrFile = workspaceDirectory.resolve(".compile.stderr.txt");
             Path metricsFile = workspaceDirectory.resolve(".metrics.txt");
             Path inputFile = workspaceDirectory.resolve(".input.txt");
+
+            if (!executionLimiter.tryAcquire(10, TimeUnit.SECONDS)) {
+                Map<String, Object> busyCase = createFailureCase(
+                        0, "", "RUNTIME_ERROR",
+                        "Judge environment is busy under heavy load. Please retry in a few moments.",
+                        0.0, 0.0
+                );
+                testCaseResults.add(busyCase);
+                return buildFinalResult(result, "RUNTIME_ERROR", combinedOutput, 0.0, 0.0, testCaseResults);
+            }
+            semaphoreAcquired = true;
 
             String compileCommand = getCompilationCommand(normalizedLanguage, fileName);
 
@@ -117,7 +145,7 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
                 resetExecutionArtifacts(stdoutFile, stderrFile, metricsFile);
                 Files.writeString(inputFile, currentInput, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
 
-                String measuredCommand = buildMeasuredExecutionCommand(executionCommand, effectiveTimeLimit);
+                String measuredCommand = buildMeasuredExecutionCommand(executionCommand, effectiveTimeLimit, normalizedLanguage, effectiveMemoryLimit);
                 long hostWatchdogMillis = Math.max(1000L, (long) Math.ceil(effectiveTimeLimit * 1000.0) + HOST_WATCHDOG_GRACE_MILLIS);
 
                 ProcessExecutionResult executionResult = executeContainerCommand(
@@ -167,6 +195,7 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
             }
 
         } catch (Exception exception) {
+            log.error("Execution failure", exception);
             Map<String, Object> internalErrorCase = createFailureCase(
                     testCaseResults.size(), "", "RUNTIME_ERROR",
                     exception.getMessage() != null ? exception.getMessage() : "Internal execution engine error.",
@@ -175,6 +204,9 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
             testCaseResults.add(internalErrorCase);
             finalStatus = chooseHigherPriorityStatus(finalStatus, "RUNTIME_ERROR");
         } finally {
+            if (semaphoreAcquired) {
+                executionLimiter.release();
+            }
             cleanupExecutionFiles(sourceFilePath);
         }
 
@@ -183,7 +215,7 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
 
     private String wrapCodeWithHeaders(String userCode, String language) {
         if (userCode == null) return "";
-        
+
         String cleaned = userCode
                 .replace("\\r\\n", "\n")
                 .replace("\\n", "\n")
@@ -195,9 +227,11 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
         }
 
         if ("java".equals(language)) {
-            cleaned = cleaned.replaceAll("public\\s+class\\s+[A-Za-z0-9_]+", "public class Solution");
-            if (!cleaned.contains("class Solution")) {
-                cleaned = cleaned.replaceAll("class\\s+Main\\b", "class Solution");
+            Matcher matcher = JAVA_CLASS_PATTERN.matcher(cleaned);
+            if (matcher.find()) {
+                cleaned = matcher.replaceFirst("public class Solution");
+            } else if (cleaned.contains("class Main")) {
+                cleaned = cleaned.replaceAll("\\bclass\\s+Main\\b", "class Solution");
             }
         }
 
@@ -257,7 +291,7 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
         return switch (language) {
             case "java" -> "javac " + shellQuote(fileName);
             case "cpp" -> "g++ -std=c++17 -O2 " + shellQuote(fileName) + " -o prog";
-            case "python", "javascript" -> null; 
+            case "python", "javascript" -> null;
             default -> throw new IllegalArgumentException("Unsupported language: " + language);
         };
     }
@@ -273,9 +307,17 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
         };
     }
 
-    private String buildMeasuredExecutionCommand(String executionCommand, double timeLimitSeconds) {
+    private String buildMeasuredExecutionCommand(String executionCommand, double timeLimitSeconds, String language, double memoryLimitMb) {
         String timeoutValue = String.format(java.util.Locale.ROOT, "%.6fs", timeLimitSeconds);
-        String timedCommand = "/usr/bin/time -f '%e %M' -o .metrics.txt "
+        
+        String memoryPrefix = "";
+        if (!"java".equals(language)) {
+            long virtualMemoryKb = (long) (memoryLimitMb * 1024);
+            memoryPrefix = "ulimit -v " + virtualMemoryKb + "; ";
+        }
+
+        String timedCommand = memoryPrefix
+                + "/usr/bin/time -f '%e %M' -o .metrics.txt "
                 + "timeout --signal=KILL --kill-after=1s " + shellQuote(timeoutValue) + " "
                 + "sh -c " + shellQuote(executionCommand);
 
@@ -283,18 +325,18 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
     }
 
     private ProcessExecutionResult executeContainerCommand(
-            String workingDirectory, 
-            String command, 
-            Path stdoutFile, 
-            Path stderrFile, 
+            String workingDirectory,
+            String command,
+            Path stdoutFile,
+            Path stderrFile,
             long timeoutMillis
     ) throws IOException, InterruptedException {
-        
+
         List<String> commandList = List.of(
-                "docker", "exec", 
-                "-i", 
-                "-w", workingDirectory, 
-                SANDBOX_CONTAINER, 
+                "docker", "exec",
+                "-i",
+                "-w", workingDirectory,
+                SANDBOX_CONTAINER,
                 "sh", "-c", command
         );
 
@@ -326,7 +368,9 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
                     memoryUsedMb = Long.parseLong(metrics[1]) / 1024.0;
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            log.warn("Could not parse /usr/bin/time runtime metrics from file: {}", metricsFile, e);
+        }
 
         return new RuntimeMetrics(executionTimeSeconds, memoryUsedMb);
     }
@@ -340,6 +384,7 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
     private boolean isMemoryFailure(int exitCode, String stderr) {
         String normalizedError = stderr == null ? "" : stderr.toLowerCase();
         return exitCode == 134
+                || exitCode == 139
                 || normalizedError.contains("outofmemoryerror")
                 || normalizedError.contains("cannot allocate memory")
                 || normalizedError.contains("memoryerror")
@@ -368,8 +413,13 @@ public class CodeExecutionServiceImpl implements CodeExecutionService {
 
     private String readFileSafely(Path path) {
         if (path == null || !Files.exists(path)) return "";
-        try {
-            return Files.readString(path);
+        try (InputStream in = Files.newInputStream(path)) {
+            byte[] buffer = new byte[MAX_OUTPUT_BYTES];
+            int read = in.read(buffer);
+            if (read <= 0) return "";
+            boolean truncated = in.read() != -1;
+            String result = new String(buffer, 0, read, StandardCharsets.UTF_8);
+            return truncated ? result + "\n[Output truncated at 64KB]" : result;
         } catch (IOException exception) {
             return "";
         }

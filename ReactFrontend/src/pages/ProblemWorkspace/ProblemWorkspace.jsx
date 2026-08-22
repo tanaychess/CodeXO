@@ -6,7 +6,6 @@ import {
     HardDrive,
     Layers,
     Code2,
-    Terminal,
     Play,
     Send,
     CheckCircle2,
@@ -14,7 +13,6 @@ import {
     FileText,
     ChevronDown,
     ChevronUp,
-    ArrowLeftRight,
     CornerDownRight,
     LayoutGrid,
     HelpCircle,
@@ -58,7 +56,8 @@ function ProblemWorkspace() {
     const [submitting, setSubmitting] = useState(false);
     const [actionType, setActionType] = useState("");
     const [testCaseArray, setTestCaseArray] = useState([]);
-    const [activeTab, setActiveTab] = useState("description"); // "description", "editorial", or "hint"
+    const [selectedCaseIdx, setSelectedCaseIdx] = useState(0);
+    const [activeTab, setActiveTab] = useState("description");
     const [errorLineNumber, setErrorLineNumber] = useState(null);
 
     // Panel Controls
@@ -68,7 +67,7 @@ function ProblemWorkspace() {
     const [isFocusMode, setIsFocusMode] = useState(false);
     const containerRef = useRef(null);
     const [leftWidthPercent, setLeftWidthPercentage] = useState(42);
-    const [consoleHeightPx, setConsoleHeightPx] = useState(380);
+    const [consoleHeightPx, setConsoleHeightPx] = useState(260);
 
     // Editor State
     const [fontSize, setFontSize] = useState(13.5);
@@ -81,9 +80,7 @@ function ProblemWorkspace() {
     const focusRestoreRef = useRef({ left: true, console: true });
 
     useEffect(() => {
-        if (id) {
-            fetchProblemDetails();
-        }
+        if (id) fetchProblemDetails();
     }, [id]);
 
     useEffect(() => {
@@ -111,9 +108,7 @@ function ProblemWorkspace() {
         try {
             const savedSize = window.localStorage.getItem("pw_font_size");
             if (savedSize) setFontSize(Number(savedSize));
-        } catch {
-            /* no-op */
-        }
+        } catch {}
     }, []);
 
     const fetchProblemDetails = async () => {
@@ -124,7 +119,6 @@ function ProblemWorkspace() {
             setProblem(problemData);
 
             let rawCases = [];
-
             try {
                 const tcRes = await API.get(`/testcases/problem/${id}`);
                 if (Array.isArray(tcRes.data) && tcRes.data.length > 0) {
@@ -139,7 +133,6 @@ function ProblemWorkspace() {
             }
 
             let parsedCases = [];
-
             if (rawCases.length > 0) {
                 const publicOnly = rawCases.filter((tc) => tc.isSample === true || tc.hidden === false || tc.is_sample === true);
                 const displaySet = publicOnly.length > 0 ? publicOnly : rawCases;
@@ -169,28 +162,17 @@ function ProblemWorkspace() {
 
     const formatCodeString = (rawCode) => {
         if (!rawCode) return "";
-        return rawCode
-            .replace(/\\n/g, "\n")
-            .replace(/\\t/g, "    ")
-            .replace(/\\r/g, "");
+        return rawCode.replace(/\\n/g, "\n").replace(/\\t/g, "    ").replace(/\\r/g, "");
     };
 
-    /* Robust multi-key and case-insensitive starter code lookup */
     const getStarterForLanguage = (problemRef, lang) => {
         if (!problemRef) return "";
         const lowerLang = (lang || "").toLowerCase();
-
-        if (lowerLang === "java") {
-            return problemRef.starterCodeJava || problemRef.starter_code_java || "";
-        }
-        if (lowerLang === "cpp") {
-            return problemRef.starterCodeCpp || problemRef.starter_code_cpp || "";
-        }
-        if (lowerLang === "python") {
-            return problemRef.starterCodePython || problemRef.starter_code_python || "";
-        }
+        if (lowerLang === "java") return problemRef.starterCodeJava || problemRef.starter_code_java || "";
+        if (lowerLang === "cpp") return problemRef.starterCodeCpp || problemRef.starter_code_cpp || "";
+        if (lowerLang === "python") return problemRef.starterCodePython || problemRef.starter_code_python || "";
         if (lowerLang === "javascript") {
-            return problemRef.starterCodeJavaScript || problemRef.starter_code_javascript || 
+            return problemRef.starterCodeJavaScript || problemRef.starter_code_javascript ||
                 'const fs = require("fs");\n\nfunction main() {\n    const input = fs.readFileSync(0, "utf-8").trim();\n    // Write your solution here\n}\n\nmain();';
         }
         return "";
@@ -246,9 +228,7 @@ function ProblemWorkspace() {
     };
 
     const mapRuntimeCases = (results, existingCases = []) => {
-        if (!Array.isArray(results) || results.length === 0) {
-            return existingCases;
-        }
+        if (!Array.isArray(results) || results.length === 0) return existingCases;
 
         if (results.length > existingCases.length) {
             return results.map((runtimeData, index) => ({
@@ -289,7 +269,6 @@ function ProblemWorkspace() {
         setOutput("");
         setErrorLineNumber(null);
         setIsConsoleExpanded(true);
-        setIsNotesVisible(false);
 
         try {
             const response = await API.post("/submissions/run", { problemId: id, language, code });
@@ -303,7 +282,7 @@ function ProblemWorkspace() {
                 memory: Number(response.data.memoryUsed || 0)
             });
 
-            if (response.data.output) {
+            if (response.data.output && !results.length) {
                 setOutput(response.data.output);
                 setErrorLineNumber(extractErrorLineNumber(response.data.output));
             }
@@ -326,14 +305,12 @@ function ProblemWorkspace() {
         setOutput("");
         setErrorLineNumber(null);
         setIsConsoleExpanded(true);
-        setIsNotesVisible(false);
 
         const currentUserId = user?.id || user?.userId || user?.nodeId || 2;
         try {
             const response = await API.post("/submissions/submit", { problemId: id, userId: currentUserId, language, code });
             const submissionData = response.data;
             const results = submissionData.testCases || submissionData.results || [];
-            
             const mapped = mapRuntimeCases(results, testCaseArray);
 
             setTestCaseArray(mapped);
@@ -343,7 +320,7 @@ function ProblemWorkspace() {
                 memory: Number(submissionData.memoryUsed || 0)
             });
 
-            if (submissionData.output || submissionData.errorMessage) {
+            if ((submissionData.output || submissionData.errorMessage) && !results.length) {
                 const errText = submissionData.output || submissionData.errorMessage;
                 setOutput(errText);
                 setErrorLineNumber(extractErrorLineNumber(errText));
@@ -399,10 +376,6 @@ function ProblemWorkspace() {
         document.addEventListener("mouseup", handleMouseUp);
     };
 
-    const handleCodeChange = (value) => {
-        setCode(value);
-    };
-
     const applyCodeChange = (newValue, selStart, selEnd) => {
         setCode(newValue);
         requestAnimationFrame(() => {
@@ -427,9 +400,7 @@ function ProblemWorkspace() {
 
         const newLines = lines.map((l) => {
             if (l.trim() === "") return l;
-            if (allCommented) {
-                return l.replace(new RegExp(`^(\\s*)${prefix}\\s?`), "$1");
-            }
+            if (allCommented) return l.replace(new RegExp(`^(\\s*)${prefix}\\s?`), "$1");
             return l.replace(/^(\s*)/, `$1${prefix} `);
         });
 
@@ -440,7 +411,6 @@ function ProblemWorkspace() {
 
     const handleEditorKeyDown = (e) => {
         const ta = e.target;
-
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
             if (e.shiftKey) handleSubmitCode();
@@ -518,9 +488,7 @@ function ProblemWorkspace() {
             await navigator.clipboard.writeText(code);
             setCopyFeedback(true);
             setTimeout(() => setCopyFeedback(false), 1500);
-        } catch {
-            /* no-op */
-        }
+        } catch {}
     };
 
     const handleResetCode = () => {
@@ -535,20 +503,9 @@ function ProblemWorkspace() {
             const next = Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, prev + delta));
             try {
                 window.localStorage.setItem("pw_font_size", String(next));
-            } catch {
-                /* no-op */
-            }
+            } catch {}
             return next;
         });
-    };
-
-    const handleNotesChange = (value) => {
-        setNotes(value);
-        try {
-            window.localStorage.setItem(`pw_notes_${id}`, value);
-        } catch {
-            /* no-op */
-        }
     };
 
     const toggleFocusMode = () => {
@@ -590,22 +547,16 @@ function ProblemWorkspace() {
                     </div>
                     <div className="editorial-card-body">
                         {contentLines.map((line, lIdx) => {
-                            let formatted = line;
-
-                            // SECURITY FIX 1.5: HTML-escape raw text before applying markdown 
-                            // to prevent Stored XSS via dangerouslySetInnerHTML
-                            formatted = formatted
+                            let formatted = line
                                 .replace(/&/g, "&amp;")
                                 .replace(/</g, "&lt;")
                                 .replace(/>/g, "&gt;")
                                 .replace(/"/g, "&quot;")
-                                .replace(/'/g, "&#039;");
+                                .replace(/'/g, "&#039;")
+                                .replace(/\$(.*?)\$/g, "$1");
 
-                            formatted = formatted.replace(/\$(.*?)\$/g, "$1");
-                            
                             if (formatted.startsWith("- ")) {
-                                formatted = formatted.replace("- ", "");
-                                formatted = formatted.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+                                formatted = formatted.replace("- ", "").replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
                                 return (
                                     <div key={lIdx} className="editorial-bullet-row">
                                         <span className="bullet-dot">•</span>
@@ -626,7 +577,7 @@ function ProblemWorkspace() {
         return (
             <div className="workspace-loader-container">
                 <div className="workspace-spinner"></div>
-                <p className="font-semibold">Provisioning compiler sandbox configurations...</p>
+                <p className="font-semibold">Provisioning workspace environment...</p>
             </div>
         );
     }
@@ -648,12 +599,12 @@ function ProblemWorkspace() {
     const passedCount = testCaseArray.filter((tc) => isPassedStatus(tc.status)).length;
     const evaluatedCount = testCaseArray.filter((tc) => tc.status !== "PENDING").length;
     const hasVerdicts = evaluatedCount > 0;
-    const allPassed = hasVerdicts && passedCount === testCaseArray.length;
+    const currentCase = testCaseArray[selectedCaseIdx] || testCaseArray[0];
 
     return (
         <div className="workspace-layout full-frame-stage animate-fade-in">
             <div className="workspace-panes-container" ref={containerRef}>
-
+                {/* Left Description Pane */}
                 <div
                     className={`workspace-left-pane ${!isLeftPaneVisible ? "pane-collapsed-hidden" : ""}`}
                     style={{ width: isLeftPaneVisible ? `${leftWidthPercent}%` : "0px" }}
@@ -669,7 +620,7 @@ function ProblemWorkspace() {
                             )}
                         </div>
                         <h2 className="workspace-problem-title">{problem.title}</h2>
-                        
+
                         <div className="problem-workspace-tabs mt-3">
                             <button
                                 className={`workspace-tab-btn ${activeTab === "description" ? "active" : ""}`}
@@ -692,7 +643,7 @@ function ProblemWorkspace() {
                         </div>
                     </div>
 
-                    <div className="pane-scroll-content custom-scroll">
+                    <div className="pane-scroll-content">
                         {activeTab === "description" ? (
                             <>
                                 <div className="problem-meta-row">
@@ -765,13 +716,18 @@ function ProblemWorkspace() {
                     </div>
                 </div>
 
+                {/* Clean Horizontal Resizer Handle (No Raw Icon) */}
                 {isLeftPaneVisible && (
-                    <div className="workspace-drag-handle-h" onMouseDown={startHorizontalResize}>
-                        <ArrowLeftRight size={12} className="drag-icon-indicator" />
-                    </div>
+                    <div 
+                        className="workspace-drag-handle-h" 
+                        onMouseDown={startHorizontalResize}
+                        title="Drag to resize pane"
+                    />
                 )}
 
+                {/* Right Code & Evaluation Pane */}
                 <div className="workspace-right-pane">
+                    {/* Controls Bar */}
                     <div className="editor-controls-bar">
                         <div className="controls-left">
                             <button
@@ -801,7 +757,7 @@ function ProblemWorkspace() {
                             <button
                                 className={`toolbar-toggle-btn ${isFocusMode ? "active" : ""}`}
                                 onClick={toggleFocusMode}
-                                title={isFocusMode ? "Exit focus mode" : "Focus mode"}
+                                title="Toggle Focus Mode"
                             >
                                 {isFocusMode ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
                                 <span className="btn-label">Focus</span>
@@ -814,9 +770,7 @@ function ProblemWorkspace() {
                                 <FileText size={14} />
                                 <span className="btn-label">Notes</span>
                             </button>
-
                             <div className="header-divider small"></div>
-
                             <div className="font-size-control">
                                 <button className="icon-only-btn" onClick={() => adjustFontSize(-0.5)} title="Decrease font size" disabled={fontSize <= MIN_FONT_SIZE}>
                                     <ZoomOut size={13} />
@@ -826,24 +780,20 @@ function ProblemWorkspace() {
                                     <ZoomIn size={13} />
                                 </button>
                             </div>
-
                             <div className="header-divider small"></div>
-
                             <button className="icon-only-btn" onClick={handleCopyCode} title="Copy code">
                                 {copyFeedback ? <Check size={14} className="text-pass" /> : <Copy size={14} />}
                             </button>
                             <button className="icon-only-btn" onClick={handleResetCode} title="Reset code" disabled={submitting}>
                                 <RotateCcw size={14} />
                             </button>
-                            <button
-                                className="icon-only-btn"
-                                title={"Shortcuts:\nCtrl/Cmd + Enter — Run code\nCtrl/Cmd + Shift + Enter — Submit"}
-                            >
+                            <button className="icon-only-btn" title={"Shortcuts:\nCtrl/Cmd + Enter — Run code\nCtrl/Cmd + Shift + Enter — Submit"}>
                                 <HelpCircle size={14} />
                             </button>
                         </div>
                     </div>
 
+                    {/* Editor & Test Cases */}
                     <div className="workspace-main-stage">
                         <div className="code-input-wrapper">
                             <div className="code-editor-shell">
@@ -852,9 +802,9 @@ function ProblemWorkspace() {
                                         const lineNum = i + 1;
                                         const isErrorLine = errorLineNumber === lineNum;
                                         return (
-                                            <div 
-                                                key={i} 
-                                                className={`gutter-line ${isErrorLine ? "gutter-error-highlight" : ""}`} 
+                                            <div
+                                                key={i}
+                                                className={`gutter-line ${isErrorLine ? "gutter-error-highlight" : ""}`}
                                                 style={{ fontSize: `${fontSize}px` }}
                                             >
                                                 {isErrorLine && <AlertCircle size={10} className="gutter-err-icon" />}
@@ -866,7 +816,7 @@ function ProblemWorkspace() {
                                 <textarea
                                     ref={textareaRef}
                                     value={code}
-                                    onChange={(e) => handleCodeChange(e.target.value)}
+                                    onChange={(e) => setCode(e.target.value)}
                                     onKeyDown={handleEditorKeyDown}
                                     onScroll={syncGutterScroll}
                                     className="raw-code-editor font-mono"
@@ -879,132 +829,98 @@ function ProblemWorkspace() {
                             </div>
                         </div>
 
-                        <div className={`execution-output-panel ${!isConsoleExpanded ? "console-collapsed" : ""}`} style={{ height: isConsoleExpanded ? `${consoleHeightPx}px` : "40px" }}>
+                        {/* Testcases & Evaluation Panel */}
+                        <div className={`testcases-panel ${!isConsoleExpanded ? "console-collapsed" : ""}`} style={{ height: isConsoleExpanded ? `${consoleHeightPx}px` : "36px" }}>
                             {isConsoleExpanded && (
-                                <div className="workspace-drag-handle-v" onMouseDown={startVerticalResize} title="Drag to resize console" />
+                                <div className="workspace-drag-handle-v" onMouseDown={startVerticalResize} title="Drag to resize" />
                             )}
-                            <div className="output-header" onClick={() => setIsConsoleExpanded(!isConsoleExpanded)}>
-                                <div className="terminal-title">
-                                    <Terminal size={14} />
-                                    <span>Evaluation Terminal ({testCaseArray.length})</span>
-                                </div>
-                                <div className="terminal-header-actions">
-                                    {metrics && (
-                                        <span className={`metrics-badge animate-fade-in ${isPassedStatus(metrics.status) ? "status-accepted" : "status-failed"}`}>
-                                            Verdict: {metrics.status} | <Clock size={11} className="inline-spacer" /> {formatRuntime(metrics.time)} | <Cpu size={11} className="inline-spacer" /> {formatMemory(metrics.memory)}
+                            <div className="panel-header-bar" onClick={() => setIsConsoleExpanded(!isConsoleExpanded)}>
+                                <div className="panel-tabs-row">
+                                    <span className="panel-title font-semibold">Testcase Results</span>
+                                    {hasVerdicts && metrics && (
+                                        <span className={`status-pill ${isPassedStatus(metrics.status) ? "status-accepted" : "status-failed"}`}>
+                                            {metrics.status} ({passedCount}/{testCaseArray.length} Passed)
                                         </span>
                                     )}
-                                    <div className="header-divider small"></div>
-                                    {isConsoleExpanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                                </div>
+                                <div className="panel-header-actions">
+                                    {hasVerdicts && metrics && (
+                                        <div className="metric-tags">
+                                            <span><Clock size={11} /> {formatRuntime(metrics.time)}</span>
+                                            <span><Cpu size={11} /> {formatMemory(metrics.memory)}</span>
+                                        </div>
+                                    )}
+                                    <button className="collapse-toggle-btn">
+                                        {isConsoleExpanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                                    </button>
                                 </div>
                             </div>
 
                             {isConsoleExpanded && (
-                                <div className="terminal-body custom-scroll">
-                                    
-                                    {metrics && (
-                                        <div className={`verdict-hero-banner ${isPassedStatus(metrics.status) ? "banner-accepted" : "banner-failed"}`}>
-                                            <div className="banner-status-badge flex-cell-center gap-2">
-                                                {isPassedStatus(metrics.status) ? (
-                                                    <CheckCircle2 size={18} className="text-pass" />
-                                                ) : (
-                                                    <XCircle size={18} className="text-fail" />
-                                                )}
-                                                <h3 className="banner-status-title">{metrics.status || "EVALUATED"}</h3>
-                                            </div>
-
-                                            <div className="banner-metrics-pills">
-                                                <span className="banner-metric-pill"><Clock size={12} /> {formatRuntime(metrics.time)}</span>
-                                                <span className="banner-metric-pill"><Cpu size={12} /> {formatMemory(metrics.memory)}</span>
-                                                <span className="banner-metric-pill"><CheckCircle2 size={12} /> {passedCount}/{testCaseArray.length} Passed</span>
-                                            </div>
-                                        </div>
-                                    )}
-
+                                <div className="panel-body">
+                                    {/* Compilation or Critical Error Display */}
                                     {output && (
-                                        <div className="output-body-terminal-wrap">
+                                        <div className="compiler-error-container">
                                             {errorLineNumber && (
-                                                <div className="compiler-line-alert">
+                                                <div className="compiler-line-badge">
                                                     <AlertTriangle size={13} />
-                                                    <span>Error detected at line {errorLineNumber} in source code.</span>
+                                                    <span>Line {errorLineNumber} Error</span>
                                                 </div>
                                             )}
-                                            <pre className="output-body-terminal font-mono">{output}</pre>
+                                            <pre className="compiler-error-text font-mono">{output}</pre>
                                         </div>
                                     )}
 
-                                    {hasVerdicts && (
-                                        <div className="verdict-summary-bar">
-                                            <div className="verdict-summary-track">
-                                                <div
-                                                    className={`verdict-summary-fill ${allPassed ? "all-passed" : ""}`}
-                                                    style={{ width: `${testCaseArray.length ? (passedCount / testCaseArray.length) * 100 : 0}%` }}
-                                                />
-                                            </div>
-                                            <span className="verdict-summary-text">
-                                                {allPassed && <CheckCircle2 size={13} className="text-pass inline-spacer" />}
-                                                {passedCount}/{testCaseArray.length} Test Cases Passed
-                                            </span>
-                                        </div>
-                                    )}
-
-                                    <div className="testcases-cards-container custom-scroll">
-                                        {testCaseArray.map((testCase, index) => {
-                                            const passed = isPassedStatus(testCase.status);
-                                            const evaluated = testCase.status !== "PENDING";
-
-                                            return (
-                                                <div
-                                                    key={testCase.id || index}
-                                                    className={`testcase-card-item ${!evaluated ? "card-pending" : passed ? "card-passed" : "card-failed"}`}
-                                                >
-                                                    <div className="testcase-card-header">
-                                                        <span className="testcase-number font-bold">
-                                                            Case {index + 1} {testCase.hidden && <span className="text-dim">(Hidden)</span>}
-                                                        </span>
-                                                        {evaluated ? (
-                                                            <span className={`card-status-pill ${passed ? "pill-success" : "pill-error"}`}>
-                                                                {passed ? <CheckCircle2 size={11} /> : <XCircle size={11} />}
-                                                                <span>{testCase.status}</span>
-                                                            </span>
-                                                        ) : (
-                                                            <span className="card-status-pill pill-pending">Pending</span>
+                                    {/* Case Tabs Selector */}
+                                    {testCaseArray.length > 0 && (
+                                        <div className="testcase-tab-bar">
+                                            {testCaseArray.map((tc, idx) => {
+                                                const evaluated = tc.status !== "PENDING";
+                                                const passed = isPassedStatus(tc.status);
+                                                return (
+                                                    <button
+                                                        key={tc.id || idx}
+                                                        className={`tc-tab-btn ${selectedCaseIdx === idx ? "active" : ""}`}
+                                                        onClick={() => setSelectedCaseIdx(idx)}
+                                                    >
+                                                        {evaluated && (
+                                                            <span className={`status-dot ${passed ? "dot-pass" : "dot-fail"}`} />
                                                         )}
+                                                        Case {idx + 1}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+
+                                    {/* Selected Case I/O Details */}
+                                    {currentCase && (
+                                        <div className="case-detail-container">
+                                            <div className="io-group">
+                                                <label className="io-label">Input</label>
+                                                <div className="io-box font-mono">{currentCase.input || "—"}</div>
+                                            </div>
+
+                                            {currentCase.status !== "PENDING" && (
+                                                <div className="io-group">
+                                                    <label className="io-label">Your Output</label>
+                                                    <div className={`io-box font-mono ${isPassedStatus(currentCase.status) ? "text-pass" : "text-fail"}`}>
+                                                        {currentCase.actual || "No stdout"}
                                                     </div>
-
-                                                    <div className="testcase-card-body custom-scroll">
-                                                        <div className="tc-io-block">
-                                                            <div className="block-meta-title">STDIN (Input)</div>
-                                                            <pre className="io-pre font-mono">{testCase.input || "—"}</pre>
-                                                        </div>
-
-                                                        <div className="tc-io-block">
-                                                            <div className="block-meta-title">Output (Actual)</div>
-                                                            <pre className={`io-pre font-mono ${passed ? "text-pass" : evaluated ? "text-fail" : ""}`}>
-                                                                {evaluated ? (testCase.actual || "No stdout produced") : "Run code to view output"}
-                                                            </pre>
-                                                        </div>
-
-                                                        <div className="tc-io-block">
-                                                            <div className="block-meta-title">Expected</div>
-                                                            <pre className="io-pre font-mono">{testCase.expected || "—"}</pre>
-                                                        </div>
-                                                    </div>
-
-                                                    {evaluated && (testCase.time > 0 || testCase.memory > 0) && (
-                                                        <div className="testcase-card-footer">
-                                                            <span>⏱️ {formatRuntime(testCase.time)}</span>
-                                                            <span>💾 {formatMemory(testCase.memory)}</span>
-                                                        </div>
-                                                    )}
                                                 </div>
-                                            );
-                                        })}
-                                    </div>
+                                            )}
+
+                                            <div className="io-group">
+                                                <label className="io-label">Expected Output</label>
+                                                <div className="io-box font-mono">{currentCase.expected || "—"}</div>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
                         </div>
 
+                        {/* Scratch Notes Drawer */}
                         <div className={`notes-drawer ${isNotesVisible ? "open" : ""}`}>
                             <div className="notes-drawer-header">
                                 <span><FileText size={13} /> Scratch Notes</span>
@@ -1015,15 +931,19 @@ function ProblemWorkspace() {
                             <textarea
                                 className="notes-textarea font-mono"
                                 value={notes}
-                                onChange={(e) => handleNotesChange(e.target.value)}
-                                placeholder="Jot down your approach..."
+                                onChange={(e) => {
+                                    setNotes(e.target.value);
+                                    try { window.localStorage.setItem(`pw_notes_${id}`, e.target.value); } catch {}
+                                }}
+                                placeholder="Jot down notes, logic, or scratchwork..."
                             />
-                            <div className="notes-drawer-footer">Saved locally in browser</div>
+                            <div className="notes-drawer-footer">Auto-saved locally</div>
                         </div>
                     </div>
                 </div>
             </div>
 
+            {/* Bottom Footer Action Bar */}
             <footer className="editor-actions-footer">
                 <button className="back-to-library-btn flex-cell-center" onClick={() => navigate("/dashboard")}>
                     <ChevronLeft size={14} className="inline-spacer" />
@@ -1033,11 +953,11 @@ function ProblemWorkspace() {
                 <div className="footer-action-compilers-right">
                     <button className="run-btn flex-cell-center" onClick={handleRunCode} disabled={submitting} title="Ctrl/Cmd + Enter">
                         <Play size={13} className="inline-spacer" />
-                        <span>{submitting && actionType === "run" ? "Compiling..." : "Run Code"}</span>
+                        <span>{submitting && actionType === "run" ? "Running..." : "Run Code"}</span>
                     </button>
                     <button className="submit-btn flex-cell-center" onClick={handleSubmitCode} disabled={submitting} title="Ctrl/Cmd + Shift + Enter">
                         <Send size={13} className="inline-spacer" />
-                        <span>{submitting && actionType === "submit" ? "Evaluating..." : "Submit Solution"}</span>
+                        <span>{submitting && actionType === "submit" ? "Submitting..." : "Submit Solution"}</span>
                     </button>
                 </div>
             </footer>

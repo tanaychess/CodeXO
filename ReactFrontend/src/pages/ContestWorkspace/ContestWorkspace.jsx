@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
     ChevronLeft,
@@ -17,9 +17,6 @@ import {
     LayoutGrid,
     Eye,
     EyeOff,
-    Maximize2,
-    Minimize2,
-    RefreshCw,
     Clock,
     Cpu,
     ShieldAlert,
@@ -31,13 +28,10 @@ import API from "../../services/api";
 import "./ContestWorkspace.css";
 import { useAuth } from "../../context/AuthContext";
 
-const MIN_FONT_SIZE = 11;
-const MAX_FONT_SIZE = 20;
-
 function ContestWorkspace() {
     const { id } = useParams();
     const navigate = useNavigate();
-    const { user } = useAuth(); // Rely on context, not || 1
+    const { user } = useAuth();
 
     // Contest & Proctoring State
     const [contest, setContest] = useState(null);
@@ -69,31 +63,129 @@ function ContestWorkspace() {
     const [consoleHeightPx, setConsoleHeightPx] = useState(380);
 
     // Editor State
-    const [fontSize, setFontSize] = useState(13.5);
+    const [fontSize] = useState(13.5);
     const textareaRef = useRef(null);
     const lineNumbersRef = useRef(null);
     const codeCacheRef = useRef({}); 
     const prevLanguageRef = useRef(language);
+    const autoSubmitTriggeredRef = useRef(false);
+
+    const handleAutoSubmitAll = useCallback(async (reason) => {
+        if (autoSubmitTriggeredRef.current) return;
+        autoSubmitTriggeredRef.current = true;
+
+        setSubmitting(true);
+        try {
+            await handleSubmitCode();
+        } catch {
+            /* no-op */
+        } finally {
+            try {
+                await API.post(`/contests/${id}/complete`);
+            } catch (err) {
+                console.error("Failed to mark contest as completed", err);
+            }
+
+            alert(reason || "Contest completed. Returning to dashboard...");
+            if (document.fullscreenElement) {
+                document.exitFullscreen().catch(() => {});
+            }
+            navigate(`/dashboard`);
+        }
+    }, [id, navigate]);
+
+    const fetchContestDetails = useCallback(async () => {
+        setLoading(true);
+        try {
+            const res = await API.get(`/contests/${id}`);
+            const contestData = res.data;
+            setContest(contestData);
+
+            if (contestData.hasAttempted) {
+                alert("You have already completed this contest.");
+                navigate("/dashboard");
+                return;
+            }
+
+            // Calculate personalized duration countdown
+            if (typeof contestData.remainingSeconds === "number") {
+                setTimeRemaining(contestData.remainingSeconds);
+            } else {
+                const now = new Date().getTime();
+                const targetEnd = new Date(contestData.userEndTime || contestData.endTime).getTime();
+                const diffInSeconds = Math.max(0, Math.floor((targetEnd - now) / 1000));
+                setTimeRemaining(diffInSeconds);
+            }
+
+            let aggregatedProblems = [];
+            
+            if (contestData.problemIds && contestData.problemIds.length > 0) {
+                try {
+                    const idsParam = contestData.problemIds.join(',');
+                    const probRes = await API.get(`/problems/batch?ids=${idsParam}`);
+                    aggregatedProblems.push(...probRes.data);
+                } catch (err) {
+                    console.error("Failed to fetch library problems batch", err);
+                }
+            }
+
+            if (contestData.customProblems && contestData.customProblems.length > 0) {
+                const mappedCustom = contestData.customProblems.map((cp, idx) => ({
+                    id: cp.id || `custom-${idx}`,
+                    title: cp.title,
+                    description: cp.description,
+                    constraints: cp.constraints,
+                    starterCodeJava: cp.starterCodeJava,
+                    starterCodeCpp: cp.starterCodeCpp,
+                    starterCodePython: cp.starterCodePython,
+                    starterCodeJavaScript: cp.starterCodeJavaScript,
+                    difficulty: cp.difficulty || "EASY",
+                    topic: cp.topic || "Custom Contest Problem",
+                    timeLimit: 5.0,
+                    memoryLimit: 256.0,
+                    testCases: cp.testCases || [],
+                    isCustom: true,
+                    allowedLanguages: cp.allowedLanguages || ["JAVA", "CPP", "PYTHON", "JAVASCRIPT"]
+                }));
+                aggregatedProblems = [...aggregatedProblems, ...mappedCustom];
+            }
+
+            setProblemsList(aggregatedProblems);
+
+            if (aggregatedProblems.length > 0) {
+                loadProblemIntoEditor(aggregatedProblems[0]);
+            }
+        } catch (error) {
+            console.error("Failed to load contest workspace:", error);
+            setOutput("System Error: Unable to provision contest workspace environment.");
+        } finally {
+            setLoading(false);
+        }
+    }, [id, navigate]);
 
     useEffect(() => {
         if (id) fetchContestDetails();
-    }, [id]);
+    }, [id, fetchContestDetails]);
 
+    // Personalized countdown timer tick
     useEffect(() => {
-        if (!contest || timeRemaining <= 0) return;
+        if (!contest || timeRemaining <= 0 || isDisqualified) return;
+
         const interval = setInterval(() => {
             setTimeRemaining((prev) => {
                 if (prev <= 1) {
                     clearInterval(interval);
-                    handleAutoSubmitAll("Contest time expired. Solutions auto-submitted.");
+                    handleAutoSubmitAll("Contest duration expired. Solutions auto-submitted.");
                     return 0;
                 }
                 return prev - 1;
             });
         }, 1000);
-        return () => clearInterval(interval);
-    }, [contest, timeRemaining]);
 
+        return () => clearInterval(interval);
+    }, [contest, timeRemaining, isDisqualified, handleAutoSubmitAll]);
+
+    // Proctoring & Fullscreen management
     useEffect(() => {
         const enterFullscreen = async () => {
             try {
@@ -108,13 +200,13 @@ function ContestWorkspace() {
         enterFullscreen();
 
         const handleFullscreenChange = () => {
-            if (!document.fullscreenElement && !isDisqualified) {
+            if (!document.fullscreenElement && !isDisqualified && !autoSubmitTriggeredRef.current) {
                 triggerStrikeWarning("You exited full screen mode! Please maintain full screen during the contest.");
             }
         };
 
         const handleVisibilityChange = () => {
-            if (document.hidden && !isDisqualified) {
+            if (document.hidden && !isDisqualified && !autoSubmitTriggeredRef.current) {
                 triggerStrikeWarning("Tab switching detected! Tab switching is strictly prohibited.");
             }
         };
@@ -149,66 +241,6 @@ function ContestWorkspace() {
         setCode(cachedCode !== undefined ? cachedCode : formatCodeString(getStarterForLanguage(currentProblem, language)));
         prevLanguageRef.current = language;
     }, [language, activeProblemIndex, problemsList]);
-
-    const fetchContestDetails = async () => {
-        setLoading(true);
-        try {
-            // FIXED: Securely pull without ?userId= parameter
-            const res = await API.get(`/contests/${id}`);
-            const contestData = res.data;
-            setContest(contestData);
-
-            const now = new Date().getTime();
-            const endTime = new Date(contestData.endTime).getTime();
-            const diffInSeconds = Math.max(0, Math.floor((endTime - now) / 1000));
-            setTimeRemaining(diffInSeconds);
-
-            let aggregatedProblems = [];
-            
-            // FIXED: Fetch all problems in a single batch request instead of a for-loop!
-            if (contestData.problemIds && contestData.problemIds.length > 0) {
-                try {
-                    const idsParam = contestData.problemIds.join(',');
-                    const probRes = await API.get(`/problems/batch?ids=${idsParam}`);
-                    aggregatedProblems.push(...probRes.data);
-                } catch (err) {
-                    console.error("Failed to fetch library problems batch", err);
-                }
-            }
-
-            if (contestData.customProblems && contestData.customProblems.length > 0) {
-                const mappedCustom = contestData.customProblems.map((cp, idx) => ({
-                    id: `custom-${idx}`,
-                    title: cp.title,
-                    description: cp.description,
-                    constraints: cp.constraints,
-                    starterCodeJava: cp.starterCodeJava,
-                    starterCodeCpp: cp.starterCodeCpp,
-                    starterCodePython: cp.starterCodePython,
-                    starterCodeJavaScript: cp.starterCodeJavaScript,
-                    difficulty: cp.difficulty || "EASY",
-                    topic: cp.topic || "Custom Contest Problem",
-                    timeLimit: 5.0,
-                    memoryLimit: 256.0,
-                    testCases: cp.testCases || [],
-                    isCustom: true,
-                    allowedLanguages: cp.allowedLanguages || ["JAVA", "CPP", "PYTHON", "JAVASCRIPT"]
-                }));
-                aggregatedProblems = [...aggregatedProblems, ...mappedCustom];
-            }
-
-            setProblemsList(aggregatedProblems);
-
-            if (aggregatedProblems.length > 0) {
-                loadProblemIntoEditor(aggregatedProblems[0]);
-            }
-        } catch (error) {
-            console.error("Failed to load contest workspace:", error);
-            setOutput("System Error: Unable to provision contest workspace environment.");
-        } finally {
-            setLoading(false);
-        }
-    };
 
     const loadProblemIntoEditor = (problemObj) => {
         setOutput("");
@@ -248,7 +280,6 @@ function ContestWorkspace() {
 
     const triggerStrikeWarning = async (message) => {
         try {
-            // FIXED: Secure endpoint call
             const res = await API.post(`/contests/${id}/warning`);
             const data = res.data;
             setStrikesCount(data.strikesCount);
@@ -261,28 +292,6 @@ function ContestWorkspace() {
             }
         } catch (err) {
             console.error("Warning notification failed:", err);
-        }
-    };
-
-    const handleAutoSubmitAll = async (reason) => {
-        setSubmitting(true);
-        try {
-            await handleSubmitCode();
-        } catch {
-            /* no-op */
-        } finally {
-            try {
-                // FIXED: Secure endpoint call
-                await API.post(`/contests/${id}/complete`);
-            } catch (err) {
-                console.error("Failed to mark contest as completed", err);
-            }
-
-            alert(reason || "Contest completed. Returning to lobby...");
-            if (document.fullscreenElement) {
-                document.exitFullscreen().catch(() => {});
-            }
-            navigate(`/dashboard`);
         }
     };
 
@@ -406,7 +415,7 @@ function ContestWorkspace() {
     };
 
     const handleSubmitCode = async () => {
-        if (submitting) return;
+        if (submitting && actionType !== "submit") return;
         setSubmitting(true);
         setActionType("submit");
         setMetrics(null);
@@ -420,7 +429,7 @@ function ContestWorkspace() {
                 problemId: currentProb.id,
                 contestId: Number(id),
                 isCustomProblem: currentProb.isCustom === true,
-                userId: user?.id || user?.userId, // FIXED: Removed || 1 fallback here too!
+                userId: user?.id || user?.userId,
                 language,
                 code
             });
@@ -547,7 +556,6 @@ function ContestWorkspace() {
     const currentProblem = problemsList[activeProblemIndex];
     const lineCount = code.split("\n").length;
     const passedCount = testCaseArray.filter((tc) => isPassedStatus(tc.status)).length;
-    const evaluatedCount = testCaseArray.filter((tc) => tc.status !== "PENDING").length;
 
     return (
         <div className="workspace-layout full-frame-stage contest-mode-stage animate-fade-in">
