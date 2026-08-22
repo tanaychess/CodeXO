@@ -60,7 +60,12 @@ public class SecurityConfig {
             )
             
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/api/auth/**", "/api/public/**", "/api/certificates/public/**").permitAll()
+                .requestMatchers(
+                    "/api/auth/**", 
+                    "/api/public/**", 
+                    "/api/certificates/public/**",
+                    "/api/chat/ask" 
+                ).permitAll()
                 
                 .requestMatchers("/api/testcases/admin/**").hasAuthority("ROLE_ADMIN")
                 .requestMatchers("/api/submission-results/admin/**").hasAuthority("ROLE_ADMIN")

@@ -5,7 +5,6 @@ import com.codexo.repository.SubmissionRepository;
 import com.codexo.repository.UserRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -34,11 +33,11 @@ public class ChatService {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
-    // Updated with supported model identifiers
+    // Active model fallback chain
     private static final String[] MODEL_FALLBACK_CHAIN = {
-        "gemini-2.5-flash",
-        "gemini-2.0-flash",
-        "gemini-1.5-flash"
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite"
     };
 
     public ChatService(UserRepository userRepository, SubmissionRepository submissionRepository) {
@@ -47,25 +46,11 @@ public class ChatService {
 
         org.springframework.http.client.SimpleClientHttpRequestFactory factory =
                 new org.springframework.http.client.SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(6000);
-        factory.setReadTimeout(12000);
+        factory.setConnectTimeout(8000);
+        factory.setReadTimeout(25000);
         this.restTemplate = new RestTemplate(factory);
 
         this.objectMapper = new ObjectMapper();
-    }
-
-    @PostConstruct
-    public void validateApiKeyFormatOnStartup() {
-        if (geminiApiKey == null || geminiApiKey.isBlank()) {
-            log.warn("CRITICAL: gemini.api.key is not configured.");
-            return;
-        }
-
-        if (geminiApiKey.startsWith("AQ.")) {
-            log.warn("CRITICAL: gemini.api.key starts with 'AQ.' which is an invalid token type for Google AI Studio. Please use an API key starting with 'AIzaSy'.");
-        } else {
-            log.info("Gemini API key configured successfully.");
-        }
     }
 
     public Map<String, Object> checkChatHealth() {
@@ -76,7 +61,6 @@ public class ChatService {
             return health;
         }
 
-        health.put("keyPrefix", geminiApiKey.substring(0, Math.min(6, geminiApiKey.length())) + "...");
         health.put("configuredModels", MODEL_FALLBACK_CHAIN);
 
         try {
@@ -88,10 +72,6 @@ public class ChatService {
                 health.put("status", "DEGRADED");
                 health.put("reason", "Empty response from primary model");
             }
-        } catch (HttpClientErrorException.Unauthorized e) {
-            health.put("status", "DOWN");
-            health.put("reason", "401 Unauthorized - Invalid API Key. Key must start with AIzaSy.");
-            health.put("details", e.getResponseBodyAsString());
         } catch (Exception e) {
             health.put("status", "DOWN");
             health.put("reason", e.getMessage());
@@ -103,10 +83,10 @@ public class ChatService {
     @Async
     public CompletableFuture<String> processChat(String question, String username, boolean isAdmin) {
         try {
-            String systemPrompt = "You are the CodeXO AI Assistant. " +
-                    "Only answer questions based strictly on the context provided below. " +
-                    "If the context does not contain the answer, say 'I do not have access to that data.' " +
-                    "Keep answers concise, helpful, and formatted in plain text.\n\n";
+            String systemPrompt = "You are the CodeXO AI Assistant, an expert competitive programming tutor and code helper. " +
+                    "Answer questions concisely and clearly using Markdown formatting where appropriate. " +
+                    "If the question is about CodeXO platform statistics, use the provided context below. " +
+                    "For coding, debugging, or algorithmic questions, provide structured explanations, time/space complexity analysis, and code snippets when helpful.\n\n";
 
             StringBuilder dbContext = new StringBuilder("--- SYSTEM CONTEXT ---\n");
 
@@ -116,31 +96,32 @@ public class ChatService {
                 dbContext.append("Role: ADMIN\n")
                          .append("Total Registered Users: ").append(totalUsers).append("\n")
                          .append("Total Platform Submissions: ").append(totalSubmissions).append("\n")
-                         .append("You have full access to platform statistics.");
-            } else {
+                         .append("You have access to platform statistics.");
+            } else if (username != null && !"anonymous".equalsIgnoreCase(username)) {
                 User user = userRepository.findByUsername(username)
                         .or(() -> userRepository.findByEmail(username))
                         .orElse(null);
 
-                if (user == null) {
-                    return CompletableFuture.completedFuture("⚠️ Security Sync Error: I cannot find your account data. Please log in again.");
+                if (user != null) {
+                    long solvedCount = submissionRepository.countByUserIdAndStatus(user.getId(), com.codexo.enums.SubmissionStatus.ACCEPTED);
+                    dbContext.append("Role: USER\n")
+                             .append("User Name: ").append(user.getUsername()).append("\n")
+                             .append("Problems Solved: ").append(solvedCount).append("\n");
+                } else {
+                    dbContext.append("Role: GUEST\n");
                 }
-
-                long solvedCount = submissionRepository.countByUserIdAndStatus(user.getId(), com.codexo.enums.SubmissionStatus.ACCEPTED);
-
-                dbContext.append("Role: USER\n")
-                         .append("User Name: ").append(user.getUsername()).append("\n")
-                         .append("Problems Solved: ").append(solvedCount).append("\n")
-                         .append("You may only discuss this specific user's data and general coding concepts.");
+            } else {
+                dbContext.append("Role: GUEST_USER\n")
+                         .append("Context: Guest browsing platform.\n");
             }
 
-            dbContext.append("\n----------------------\n\n");
+            dbContext.append("----------------------\n\n");
             String finalPrompt = systemPrompt + dbContext.toString() + "User Question: " + question;
 
             String response = callGeminiApi(finalPrompt);
             return CompletableFuture.completedFuture(response);
         } catch (Exception e) {
-            log.error("Exception in processChat", e);
+            log.error("Exception in processChat async handler", e);
             return CompletableFuture.completedFuture("⚠️ AI Assistant encountered an internal issue. Please try again.");
         }
     }
@@ -163,11 +144,12 @@ public class ChatService {
                 log.warn("Model '{}' failed with error: {}. Trying fallback.", model, e.getMessage());
             }
         }
-        return "⚠️ Unable to contact AI model. Please verify that your Gemini API key starting with 'AIzaSy' is valid.";
+        return "⚠️ All AI model endpoints are currently unreachable. Please check backend logs or verify network access.";
     }
 
     private String callGeminiModel(String model, String promptText, boolean isLastModel) {
-        String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+        String cleanKey = geminiApiKey != null ? geminiApiKey.trim() : "";
+        String url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + cleanKey;
 
         Map<String, Object> textPart = new HashMap<>();
         textPart.put("text", promptText);
@@ -180,7 +162,7 @@ public class ChatService {
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set("x-goog-api-key", geminiApiKey);
+        headers.set("x-goog-api-key", cleanKey);
         
         HttpEntity<Map<String, Object>> entity = new HttpEntity<>(requestBody, headers);
 
@@ -199,7 +181,7 @@ public class ChatService {
                 if (!candidates.isArray() || candidates.isEmpty()) {
                     JsonNode promptFeedback = root.path("promptFeedback");
                     if (promptFeedback.has("blockReason")) {
-                        return "⚠️ Query blocked by safety filters.";
+                        return "⚠️ Query was blocked by safety filters.";
                     }
                     return null;
                 }
