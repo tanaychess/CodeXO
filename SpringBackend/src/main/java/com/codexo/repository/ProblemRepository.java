@@ -18,4 +18,7 @@ public interface ProblemRepository extends JpaRepository<Problem, Long> {
 
     @Query("SELECT DISTINCT p FROM Problem p LEFT JOIN FETCH p.testCases WHERE p.id = :id")
     Optional<Problem> findByIdWithTestCases(@Param("id") Long id);
+
+    @Query("SELECT DISTINCT p FROM Problem p LEFT JOIN FETCH p.testCases WHERE p.id IN :ids")
+    List<Problem> findAllByIdsWithTestCases(@Param("ids") List<Long> ids);
 }

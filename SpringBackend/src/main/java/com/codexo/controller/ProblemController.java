@@ -2,17 +2,18 @@ package com.codexo.controller;
 
 import com.codexo.entity.Problem;
 import com.codexo.entity.TestCase;
+import com.codexo.entity.User;
 import com.codexo.enums.SubmissionStatus;
 import com.codexo.repository.ProblemRepository;
 import com.codexo.repository.SubmissionRepository;
 import com.codexo.repository.UserRepository;
-import com.codexo.entity.User;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
+import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/problems")
@@ -23,8 +24,8 @@ public class ProblemController {
     private final UserRepository userRepository;
 
     public ProblemController(ProblemRepository problemRepository, 
-                               SubmissionRepository submissionRepository,
-                               UserRepository userRepository) {
+                             SubmissionRepository submissionRepository, 
+                             UserRepository userRepository) {
         this.problemRepository = problemRepository;
         this.submissionRepository = submissionRepository;
         this.userRepository = userRepository;
@@ -33,109 +34,23 @@ public class ProblemController {
     @GetMapping("/{id}")
     @Transactional(readOnly = true)
     public ResponseEntity<Map<String, Object>> getProblemById(@PathVariable Long id) {
-        Optional<Problem> problemOpt = problemRepository.findByIdWithTestCases(id);
-        
-        if (problemOpt.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
-
-        Problem p = problemOpt.get();
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("id", p.getId());
-        response.put("title", p.getTitle());
-        response.put("description", p.getDescription());
-        response.put("difficulty", p.getDifficulty() != null ? p.getDifficulty().name() : "EASY");
-        response.put("topic", p.getTopic());
-        response.put("timeLimit", p.getTimeLimit() != null ? p.getTimeLimit() : 5.0);
-        response.put("memoryLimit", p.getMemoryLimit() != null ? p.getMemoryLimit() : 256.0);
-        response.put("constraints", p.getConstraints());
-        response.put("inputFormat", p.getInputFormat());
-        response.put("outputFormat", p.getOutputFormat());
-        response.put("editorial", p.getEditorial());
-        response.put("hint", p.getHint());
-        response.put("sampleInput", p.getSampleInput());
-        response.put("sampleOutput", p.getSampleOutput());
-
-        response.put("starterCodeJava", p.getStarterCodeJava());
-        response.put("starterCodeCpp", p.getStarterCodeCpp());
-        response.put("starterCodePython", p.getStarterCodePython());
-        response.put("starterCodeJavascript", p.getStarterCodeJavaScript());
-
-        List<Map<String, Object>> testCasesList = new ArrayList<>();
-        if (p.getTestCases() != null) {
-            for (TestCase tc : p.getTestCases()) {
-                Map<String, Object> tcMap = new HashMap<>();
-                tcMap.put("id", tc.getId());
-                tcMap.put("input", tc.getInput());
-                
-                if (tc.isHidden()) {
-                    tcMap.put("expectedOutput", null);
-                } else {
-                    tcMap.put("expectedOutput", tc.getExpectedOutput());
-                }
-
-                tcMap.put("sample", tc.isSample());
-                tcMap.put("hidden", tc.isHidden());
-                tcMap.put("timeLimit", tc.getTimeLimit());
-                testCasesList.add(tcMap);
-            }
-        }
-        response.put("testCases", testCasesList);
-
-        return ResponseEntity.ok(response);
+        return problemRepository.findByIdWithTestCases(id)
+                .map(p -> ResponseEntity.ok(mapToProblemDetailMap(p)))
+                .orElse(ResponseEntity.notFound().build());
     }
 
     @GetMapping("/batch")
     @Transactional(readOnly = true)
     public ResponseEntity<List<Map<String, Object>>> getProblemsBatch(@RequestParam List<Long> ids) {
-        List<Problem> problems = problemRepository.findAllById(ids);
-        List<Map<String, Object>> responseList = new ArrayList<>();
-        
-        for (Problem p : problems) {
-            Map<String, Object> response = new HashMap<>();
-            response.put("id", p.getId());
-            response.put("title", p.getTitle());
-            response.put("description", p.getDescription());
-            response.put("difficulty", p.getDifficulty() != null ? p.getDifficulty().name() : "EASY");
-            response.put("topic", p.getTopic());
-            response.put("timeLimit", p.getTimeLimit() != null ? p.getTimeLimit() : 5.0);
-            response.put("memoryLimit", p.getMemoryLimit() != null ? p.getMemoryLimit() : 256.0);
-            response.put("constraints", p.getConstraints());
-            response.put("inputFormat", p.getInputFormat());
-            response.put("outputFormat", p.getOutputFormat());
-            response.put("editorial", p.getEditorial());
-            response.put("hint", p.getHint());
-            response.put("sampleInput", p.getSampleInput());
-            response.put("sampleOutput", p.getSampleOutput());
-
-            response.put("starterCodeJava", p.getStarterCodeJava());
-            response.put("starterCodeCpp", p.getStarterCodeCpp());
-            response.put("starterCodePython", p.getStarterCodePython());
-            response.put("starterCodeJavascript", p.getStarterCodeJavaScript());
-
-            List<Map<String, Object>> testCasesList = new ArrayList<>();
-            if (p.getTestCases() != null) {
-                for (TestCase tc : p.getTestCases()) {
-                    Map<String, Object> tcMap = new HashMap<>();
-                    tcMap.put("id", tc.getId());
-                    tcMap.put("input", tc.getInput());
-                    
-                    if (tc.isHidden()) {
-                        tcMap.put("expectedOutput", null);
-                    } else {
-                        tcMap.put("expectedOutput", tc.getExpectedOutput());
-                    }
-
-                    tcMap.put("sample", tc.isSample());
-                    tcMap.put("hidden", tc.isHidden());
-                    tcMap.put("timeLimit", tc.getTimeLimit());
-                    testCasesList.add(tcMap);
-                }
-            }
-            response.put("testCases", testCasesList);
-            responseList.add(response);
+        if (ids == null || ids.isEmpty()) {
+            return ResponseEntity.ok(Collections.emptyList());
         }
+
+        List<Problem> problems = problemRepository.findAllByIdsWithTestCases(ids);
+        List<Map<String, Object>> responseList = problems.stream()
+                .map(this::mapToProblemDetailMap)
+                .collect(Collectors.toList());
+
         return ResponseEntity.ok(responseList);
     }
 
@@ -150,12 +65,12 @@ public class ProblemController {
             try {
                 String currentUsername = authentication.getName();
                 User currentUser = userRepository.findByEmail(currentUsername)
-                        .orElseGet(() -> userRepository.findByUsername(currentUsername).orElse(null));
+                        .or(() -> userRepository.findByUsername(currentUsername))
+                        .orElse(null);
                 if (currentUser != null) {
                     targetUserId = currentUser.getId();
                 }
-            } catch (Exception ignored) {
-            }
+            } catch (Exception ignored) {}
         }
 
         List<Problem> problems;
@@ -218,5 +133,44 @@ public class ProblemController {
 
         responseList.sort((a, b) -> Long.compare((Long) a.get("id"), (Long) b.get("id")));
         return ResponseEntity.ok(responseList);
+    }
+
+    private Map<String, Object> mapToProblemDetailMap(Problem p) {
+        Map<String, Object> response = new HashMap<>();
+        response.put("id", p.getId());
+        response.put("title", p.getTitle());
+        response.put("description", p.getDescription());
+        response.put("difficulty", p.getDifficulty() != null ? p.getDifficulty().name() : "EASY");
+        response.put("topic", p.getTopic());
+        response.put("timeLimit", p.getTimeLimit() != null ? p.getTimeLimit() : 5.0);
+        response.put("memoryLimit", p.getMemoryLimit() != null ? p.getMemoryLimit() : 256.0);
+        response.put("constraints", p.getConstraints());
+        response.put("inputFormat", p.getInputFormat());
+        response.put("outputFormat", p.getOutputFormat());
+        response.put("editorial", p.getEditorial());
+        response.put("hint", p.getHint());
+        response.put("sampleInput", p.getSampleInput());
+        response.put("sampleOutput", p.getSampleOutput());
+
+        response.put("starterCodeJava", p.getStarterCodeJava());
+        response.put("starterCodeCpp", p.getStarterCodeCpp());
+        response.put("starterCodePython", p.getStarterCodePython());
+        response.put("starterCodeJavascript", p.getStarterCodeJavaScript());
+
+        List<Map<String, Object>> testCasesList = new ArrayList<>();
+        if (p.getTestCases() != null) {
+            for (TestCase tc : p.getTestCases()) {
+                Map<String, Object> tcMap = new HashMap<>();
+                tcMap.put("id", tc.getId());
+                tcMap.put("input", tc.getInput());
+                tcMap.put("expectedOutput", tc.isHidden() ? null : tc.getExpectedOutput());
+                tcMap.put("sample", tc.isSample());
+                tcMap.put("hidden", tc.isHidden());
+                tcMap.put("timeLimit", tc.getTimeLimit());
+                testCasesList.add(tcMap);
+            }
+        }
+        response.put("testCases", testCasesList);
+        return response;
     }
 }

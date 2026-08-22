@@ -1,8 +1,8 @@
 package com.codexo.entity;
 
 import com.codexo.enums.Difficulty;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -84,7 +84,7 @@ public class Problem {
 
     @Builder.Default
     @OneToMany(mappedBy = "problem", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
-    @JsonManagedReference
+    @JsonIgnore
     private List<TestCase> testCases = new ArrayList<>();
 
     @PrePersist

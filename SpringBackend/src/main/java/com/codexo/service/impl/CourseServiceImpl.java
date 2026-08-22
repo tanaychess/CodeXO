@@ -79,8 +79,8 @@ public class CourseServiceImpl implements CourseService {
     public Map<String, Object> evaluateQuizDetails(Long courseId, String username, Map<Long, Integer> userAnswers) {
         Course course = getCourseById(courseId);
         User user = userRepository.findByUsername(username)
-                .orElseGet(() -> userRepository.findByEmail(username)
-                        .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username)));
+                .or(() -> userRepository.findByEmail(username))
+                .orElseThrow(() -> new ResourceNotFoundException("User not found: " + username));
 
         if (course.getQuestions() == null || course.getQuestions().isEmpty()) {
             return Map.of(
@@ -158,21 +158,48 @@ public class CourseServiceImpl implements CourseService {
     @Transactional(readOnly = true)
     public List<CourseAttemptDto> getAllCourseAttempts() {
         List<CourseAttempt> attempts = courseAttemptRepository.findAllByOrderByAttemptedAtDesc();
-        return attempts.stream().map(a -> CourseAttemptDto.builder()
-                .id(a.getId())
-                .userId(a.getUser() != null ? a.getUser().getId() : null)
-                .username(a.getUser() != null ? a.getUser().getUsername() : "Anonymous")
-                .userEmail(a.getUser() != null ? a.getUser().getEmail() : "N/A")
-                .courseId(a.getCourse() != null ? a.getCourse().getId() : null)
-                .courseTitle(a.getCourse() != null ? a.getCourse().getTitle() : "General Course")
-                .courseSkill(a.getCourse() != null ? a.getCourse().getSkill() : "GENERAL")
-                .scorePercent(a.getScorePercent())
-                .correctCount(a.getCorrectCount())
-                .totalQuestions(a.getTotalQuestions())
-                .passed(a.isPassed())
-                .attemptedAt(a.getAttemptedAt())
-                .build()
-        ).toList();
+        return attempts.stream().map(a -> {
+            String username = "Anonymous";
+            String userEmail = "N/A";
+            Long userId = null;
+
+            try {
+                if (a.getUser() != null) {
+                    userId = a.getUser().getId();
+                    username = a.getUser().getUsername() != null ? a.getUser().getUsername() : "Anonymous";
+                    userEmail = a.getUser().getEmail() != null ? a.getUser().getEmail() : "N/A";
+                }
+            } catch (Exception ignored) {
+                // Catches EntityNotFoundException in case referenced User record was deleted
+            }
+
+            Long courseId = null;
+            String courseTitle = "General Course";
+            String courseSkill = "GENERAL";
+
+            try {
+                if (a.getCourse() != null) {
+                    courseId = a.getCourse().getId();
+                    courseTitle = a.getCourse().getTitle() != null ? a.getCourse().getTitle() : "General Course";
+                    courseSkill = a.getCourse().getSkill() != null ? a.getCourse().getSkill() : "GENERAL";
+                }
+            } catch (Exception ignored) {}
+
+            return CourseAttemptDto.builder()
+                    .id(a.getId())
+                    .userId(userId)
+                    .username(username)
+                    .userEmail(userEmail)
+                    .courseId(courseId)
+                    .courseTitle(courseTitle)
+                    .courseSkill(courseSkill)
+                    .scorePercent(a.getScorePercent())
+                    .correctCount(a.getCorrectCount())
+                    .totalQuestions(a.getTotalQuestions())
+                    .passed(a.isPassed())
+                    .attemptedAt(a.getAttemptedAt())
+                    .build();
+        }).toList();
     }
     
     @Override

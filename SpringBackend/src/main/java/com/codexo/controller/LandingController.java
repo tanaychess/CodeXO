@@ -52,10 +52,18 @@ public class LandingController {
         
         List<LeaderboardEntryDto> dtos = entries.stream()
                 .map(entry -> {
+                    String username = "Anonymous";
+                    try {
+                        if (entry.getUser() != null && entry.getUser().getUsername() != null) {
+                            username = entry.getUser().getUsername();
+                        }
+                    } catch (Exception ignored) {
+                        // Prevents EntityNotFoundException if the referenced user account was deleted
+                    }
+
                     LeaderboardEntryDto dto = new LeaderboardEntryDto();
                     dto.setId(entry.getId());
-                    dto.setUsername(entry.getUser() != null ? entry.getUser().getUsername() : "Anonymous");
-                    
+                    dto.setUsername(username);
                     dto.setTotalScore(entry.getTotalScore());
                     dto.setProblemsSolved(entry.getProblemsSolved());
                     return dto;
