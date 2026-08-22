@@ -34,10 +34,11 @@ public class ChatService {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
+    // Updated with supported model identifiers
     private static final String[] MODEL_FALLBACK_CHAIN = {
-        "gemini-3.6-flash",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite"
+        "gemini-2.5-flash",
+        "gemini-2.0-flash",
+        "gemini-1.5-flash"
     };
 
     public ChatService(UserRepository userRepository, SubmissionRepository submissionRepository) {
@@ -46,8 +47,8 @@ public class ChatService {
 
         org.springframework.http.client.SimpleClientHttpRequestFactory factory =
                 new org.springframework.http.client.SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(4000);
-        factory.setReadTimeout(6000);
+        factory.setConnectTimeout(6000);
+        factory.setReadTimeout(12000);
         this.restTemplate = new RestTemplate(factory);
 
         this.objectMapper = new ObjectMapper();
@@ -56,16 +57,14 @@ public class ChatService {
     @PostConstruct
     public void validateApiKeyFormatOnStartup() {
         if (geminiApiKey == null || geminiApiKey.isBlank()) {
-            log.warn("CRITICAL: gemini.api.key is not configured in properties/environment.");
+            log.warn("CRITICAL: gemini.api.key is not configured.");
             return;
         }
 
         if (geminiApiKey.startsWith("AQ.")) {
-            log.warn("WARNING: Detected 'AQ.' prefix in gemini.api.key. Google's REST endpoint (generativelanguage.googleapis.com) may return 401 UNAUTHENTICATED (ACCESS_TOKEN_TYPE_UNSUPPORTED). Use a standard 'AIzaSy' key from AI Studio if available.");
-        } else if (!geminiApiKey.startsWith("AIzaSy")) {
-            log.info("Non-standard Gemini API key prefix detected: {}", geminiApiKey.substring(0, Math.min(6, geminiApiKey.length())));
+            log.warn("CRITICAL: gemini.api.key starts with 'AQ.' which is an invalid token type for Google AI Studio. Please use an API key starting with 'AIzaSy'.");
         } else {
-            log.info("Gemini API key configured with standard AIzaSy format.");
+            log.info("Gemini API key configured successfully.");
         }
     }
 
@@ -91,7 +90,7 @@ public class ChatService {
             }
         } catch (HttpClientErrorException.Unauthorized e) {
             health.put("status", "DOWN");
-            health.put("reason", "401 Unauthorized - Key format rejected or invalid");
+            health.put("reason", "401 Unauthorized - Invalid API Key. Key must start with AIzaSy.");
             health.put("details", e.getResponseBodyAsString());
         } catch (Exception e) {
             health.put("status", "DOWN");
@@ -119,14 +118,12 @@ public class ChatService {
                          .append("Total Platform Submissions: ").append(totalSubmissions).append("\n")
                          .append("You have full access to platform statistics.");
             } else {
-                User user = userRepository.findByUsername(username).orElse(null);
+                User user = userRepository.findByUsername(username)
+                        .or(() -> userRepository.findByEmail(username))
+                        .orElse(null);
 
                 if (user == null) {
-                    user = userRepository.findByEmail(username).orElse(null);
-                }
-
-                if (user == null) {
-                    return CompletableFuture.completedFuture("⚠️ Security Sync Error: I cannot find your account data. Please log in again to refresh your session.");
+                    return CompletableFuture.completedFuture("⚠️ Security Sync Error: I cannot find your account data. Please log in again.");
                 }
 
                 long solvedCount = submissionRepository.countByUserIdAndStatus(user.getId(), com.codexo.enums.SubmissionStatus.ACCEPTED);
@@ -143,7 +140,7 @@ public class ChatService {
             String response = callGeminiApi(finalPrompt);
             return CompletableFuture.completedFuture(response);
         } catch (Exception e) {
-            log.error("Safely caught unexpected exception inside processChat async pipeline", e);
+            log.error("Exception in processChat", e);
             return CompletableFuture.completedFuture("⚠️ AI Assistant encountered an internal issue. Please try again.");
         }
     }
@@ -163,10 +160,10 @@ public class ChatService {
                     return result; 
                 }
             } catch (Exception e) {
-                log.warn("Model '{}' failed with error: {}. Proceeding to fallback.", model, e.getMessage());
+                log.warn("Model '{}' failed with error: {}. Trying fallback.", model, e.getMessage());
             }
         }
-        return "⚠️ All AI model endpoints are currently unreachable. Please verify your API key in Google AI Studio.";
+        return "⚠️ Unable to contact AI model. Please verify that your Gemini API key starting with 'AIzaSy' is valid.";
     }
 
     private String callGeminiModel(String model, String promptText, boolean isLastModel) {
@@ -194,9 +191,7 @@ public class ChatService {
             try {
                 ResponseEntity<String> response = restTemplate.postForEntity(url, entity, String.class);
 
-                if (response.getBody() == null) {
-                    return null;
-                }
+                if (response.getBody() == null) return null;
 
                 JsonNode root = objectMapper.readTree(response.getBody());
                 JsonNode candidates = root.path("candidates");
@@ -204,8 +199,7 @@ public class ChatService {
                 if (!candidates.isArray() || candidates.isEmpty()) {
                     JsonNode promptFeedback = root.path("promptFeedback");
                     if (promptFeedback.has("blockReason")) {
-                        log.warn("Prompt was blocked by safety filters: {}", promptFeedback.path("blockReason").asText());
-                        return "⚠️ Your query could not be processed due to safety policy constraints.";
+                        return "⚠️ Query blocked by safety filters.";
                     }
                     return null;
                 }
@@ -215,9 +209,7 @@ public class ChatService {
                     StringBuilder responseText = new StringBuilder();
                     for (JsonNode partNode : parts) {
                         if (partNode.has("text") && !partNode.path("text").asText().isBlank()) {
-                            if (responseText.length() > 0) {
-                                responseText.append("\n");
-                            }
+                            if (responseText.length() > 0) responseText.append("\n");
                             responseText.append(partNode.path("text").asText());
                         }
                     }
@@ -228,24 +220,15 @@ public class ChatService {
                 return null;
 
             } catch (HttpServerErrorException e) {
-                log.warn("Server error on model {} (Attempt {}/{}): {}", model, attempt, maxAttempts, e.getStatusCode());
-                if (attempt == maxAttempts) {
-                    return isLastModel ? "⚠️ AI service is temporarily down. Please try again later." : null;
-                }
+                if (attempt == maxAttempts) return null;
                 try { Thread.sleep(backoffMillis); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
                 backoffMillis *= 2; 
 
             } catch (HttpClientErrorException e) {
-                if (e.getStatusCode() == HttpStatus.UNAUTHORIZED || e.getStatusCode() == HttpStatus.FORBIDDEN) {
-                    log.error("Gemini Auth Failure (401/403) on model {}. Status: {}, Response: {}. Check if key starts with AQ. or needs renewal.",
-                            model, e.getStatusCode(), e.getResponseBodyAsString());
-                } else {
-                    log.error("Client error (4xx) on model {}: Status={}, Response={}", model, e.getStatusCode(), e.getResponseBodyAsString());
-                }
+                log.error("Gemini API error on model {}: Status={}, Body={}", model, e.getStatusCode(), e.getResponseBodyAsString());
                 return null;
-                
             } catch (Exception e) {
-                log.error("Unexpected network error on model {}: {}", model, e.getMessage());
+                log.error("Network error on model {}: {}", model, e.getMessage());
                 return null;
             }
         }
