@@ -1,5 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { MessageSquare, X, Send, Sparkles, RotateCcw } from "lucide-react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { askChatBot } from "../../services/api";
 import "./ChatBot.css";
 
@@ -119,7 +121,22 @@ export default function ChatBot() {
                 className={`chat-bot-msg-wrapper ${msg.role === 'user' ? 'user' : 'bot'}`}
               >
                 <div className="chat-bot-msg animate-fade-in">
-                  <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{msg.text}</p>
+                  {msg.role === 'bot' ? (
+                    <div className="markdown-content">
+                      <ReactMarkdown 
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          a: ({ node, ...props }) => (
+                            <a {...props} target="_blank" rel="noopener noreferrer" />
+                          )
+                        }}
+                      >
+                        {msg.text}
+                      </ReactMarkdown>
+                    </div>
+                  ) : (
+                    <p style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{msg.text}</p>
+                  )}
                 </div>
               </div>
             ))}

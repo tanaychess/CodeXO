@@ -40,9 +40,9 @@
   position: absolute;
   bottom: 68px;
   right: 0;
-  width: 360px;
+  width: 380px;
   max-width: 90vw;
-  height: 480px;
+  height: 520px;
   max-height: 80vh;
   background-color: #ffffff;
   border: 1px solid #e4e4e7;
@@ -90,7 +90,7 @@
 
 .chat-bot-status {
   font-size: 10.5px;
-  color: #8b5cf6; /* A slight purple tint to represent AI */
+  color: #8b5cf6;
   font-weight: 700;
 }
 
@@ -144,16 +144,12 @@
 }
 
 .chat-bot-msg {
-  max-width: 85%;
-  border-radius: 10px;
+  max-width: 88%;
+  border-radius: 12px;
   padding: 10px 14px;
   font-size: 13px;
   line-height: 1.5;
   word-wrap: break-word;
-}
-
-.chat-bot-msg p {
-  margin: 0;
 }
 
 /* Bot specific bubble */
@@ -171,6 +167,91 @@
   box-shadow: 0 2px 8px rgba(239, 68, 68, 0.2);
 }
 
+/* Markdown Specific Styling */
+.markdown-content {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #18181b;
+}
+
+.markdown-content p {
+  margin: 0 0 8px 0;
+}
+
+.markdown-content p:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-content strong {
+  font-weight: 700;
+  color: #09090b;
+}
+
+.markdown-content ul,
+.markdown-content ol {
+  margin: 4px 0 8px 0;
+  padding-left: 20px;
+}
+
+.markdown-content li {
+  margin-bottom: 4px;
+}
+
+.markdown-content li:last-child {
+  margin-bottom: 0;
+}
+
+.markdown-content code {
+  background-color: rgba(0, 0, 0, 0.07);
+  color: #dc2626;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+}
+
+.markdown-content pre {
+  background-color: #18181b;
+  color: #f4f4f5;
+  padding: 10px 12px;
+  border-radius: 8px;
+  overflow-x: auto;
+  margin: 8px 0;
+}
+
+.markdown-content pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: 12px;
+}
+
+.markdown-content blockquote {
+  border-left: 3px solid #d4d4d8;
+  margin: 6px 0;
+  padding-left: 10px;
+  color: #71717a;
+}
+
+.markdown-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 12px;
+}
+
+.markdown-content th,
+.markdown-content td {
+  border: 1px solid #e4e4e7;
+  padding: 6px 8px;
+  text-align: left;
+}
+
+.markdown-content th {
+  background-color: #e4e4e7;
+  font-weight: 600;
+}
+
 /* Footer / Input Area */
 .chat-bot-footer {
   padding: 12px 16px;
@@ -184,7 +265,7 @@
 .chat-bot-input {
   flex: 1;
   border: 1px solid #e4e4e7;
-  border-radius: 24px;
+  border-radius: 20px;
   padding: 8px 16px;
   font-size: 13px;
   outline: none;
@@ -209,6 +290,7 @@
   justify-content: center;
   cursor: pointer;
   transition: background-color 0.2s;
+  flex-shrink: 0;
 }
 
 .chat-bot-send-btn:hover:not(:disabled) {
