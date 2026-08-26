@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from "react";
 import { BrowserRouter as Router, Routes, Route, Navigate, useParams, Link } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import LoadingSpinner from "./components/Spinner/Spinner";
+import ErrorBoundary from "./components/ErrorBoundary/ErrorBoundary";
 import { verifyCertificate } from "./services/api";
 
 const Landing = lazy(() => import("./pages/Landing/Landing"));
@@ -33,7 +34,7 @@ function ProtectedRoute({ children, adminOnly = false }) {
 function RootRoute() {
   const { isAuthenticated, user, loading } = useAuth();
 
-  if (loading) return <LoadingSpinner />;
+  if (loading) return <LoadingSpinner message="Loading workspace..." />;
 
   if (!isAuthenticated) {
     return <Landing />;
@@ -80,7 +81,7 @@ function PublicCertificateVerify() {
           <h2>✅ Certificate Verified</h2>
           <p><strong>Recipient:</strong> {certData?.issuedTo}</p>
           <p><strong>Course/Contest:</strong> {certData?.title}</p>
-          <p><strong>Issued on:</strong> {new Date(certData?.issueDate).toLocaleDateString()}</p>
+          <p><strong>Issued on:</strong> {certData?.issueDate ? new Date(certData.issueDate).toLocaleDateString() : 'N/A'}</p>
         </div>
       )}
       <Link to="/" style={{ marginTop: '2rem', color: '#38bdf8', textDecoration: 'none' }}>Return Home</Link>
@@ -102,23 +103,31 @@ function NotFound() {
 
 function AppRoutes() {
   return (
-    <Suspense fallback={<LoadingSpinner />}>
-      <Routes>
-        <Route path="/" element={<RootRoute />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/register" element={<Register />} />
-        <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
-        <Route path="/problem/:id" element={<ProtectedRoute><ProblemWorkspace /></ProtectedRoute>} />
-        <Route path="/contest/:id/lobby" element={<ProtectedRoute><ContestLobby /></ProtectedRoute>} />
-        <Route path="/contest/:id/workspace" element={<ProtectedRoute><ContestWorkspace /></ProtectedRoute>} />
-        <Route path="/course/:id" element={<ProtectedRoute><CourseQuestions /></ProtectedRoute>} />
-        <Route path="/admin" element={<ProtectedRoute adminOnly={true}><AdminDashboard /></ProtectedRoute>} />
-        
-        <Route path="/certificate/verify/:hash" element={<PublicCertificateVerify />} />
-        
-        <Route path="*" element={<NotFound />} />
-      </Routes>
-    </Suspense>
+    <ErrorBoundary>
+      <Suspense fallback={<LoadingSpinner message="Loading component..." />}>
+        <Routes>
+          <Route path="/" element={<RootRoute />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
+          
+          {/* Main User Routes */}
+          <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+          <Route path="/problem/:id" element={<ProtectedRoute><ProblemWorkspace /></ProtectedRoute>} />
+          <Route path="/course/:id" element={<ProtectedRoute><CourseQuestions /></ProtectedRoute>} />
+          
+          {/* Contest Arena Routes */}
+          <Route path="/contest/:id/lobby" element={<ProtectedRoute><ContestLobby /></ProtectedRoute>} />
+          <Route path="/contest/:id/workspace" element={<ProtectedRoute><ContestWorkspace /></ProtectedRoute>} />
+          
+          {/* Admin Routes */}
+          <Route path="/admin" element={<ProtectedRoute adminOnly={true}><AdminDashboard /></ProtectedRoute>} />
+          
+          {/* Verification & Fallbacks */}
+          <Route path="/certificate/verify/:hash" element={<PublicCertificateVerify />} />
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

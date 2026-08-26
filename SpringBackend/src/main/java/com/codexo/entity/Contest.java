@@ -23,7 +23,9 @@ public class Contest {
     private Long id;
 
     @Version
-    private Long version;
+    @Builder.Default
+    @Column(nullable = false)
+    private Long version = 0L;
 
     @Column(nullable = false)
     private String title;
@@ -89,6 +91,7 @@ public class Contest {
     protected void onCreate() {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
+        if (version == null) version = 0L;
         if (shareCode == null || shareCode.isBlank()) {
             shareCode = UUID.randomUUID().toString().substring(0, 8).toUpperCase();
         }
@@ -101,6 +104,7 @@ public class Contest {
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
+        if (version == null) version = 0L;
     }
     
     @Embeddable
@@ -115,7 +119,7 @@ public class Contest {
         
         @Builder.Default
         @Column(name = "email_status")
-        private String emailStatus = "PENDING"; // PENDING, SENT, FAILED
+        private String emailStatus = "PENDING";
         
         @Column(name = "last_attempt_at")
         private LocalDateTime lastAttemptAt;

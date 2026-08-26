@@ -100,6 +100,7 @@ public class ContestService {
                 .libraryProblems(libraryProblems)
                 .invitedCandidates(invitedCandidates)
                 .shareCode(UUID.randomUUID().toString().substring(0, 8).toUpperCase())
+                .version(0L)
                 .build();
 
         buildCustomProblems(request, contest);
@@ -295,7 +296,7 @@ public class ContestService {
                     throw new IllegalStateException("You are not invited to this private contest.");
                 }
                 
-                if (password == null || !password.equals(invite.get().getContestPassword())) {
+                if (password == null || !password.trim().equalsIgnoreCase(invite.get().getContestPassword())) {
                     throw new IllegalArgumentException("Invalid contest password. Check your email for the code.");
                 }
             }
@@ -310,7 +311,7 @@ public class ContestService {
             if (p.isCompleted()) {
                 throw new IllegalStateException("You have already completed this contest and cannot re-enter.");
             }
-            if (p.getStartedAt() != null && contest.getDurationMinutes() != null) {
+            if (p.getStartedAt() != null && contest.getDurationMinutes() != null && contest.getDurationMinutes() > 0) {
                 if (now.isAfter(p.getStartedAt().plusMinutes(contest.getDurationMinutes()))) {
                     p.setCompleted(true); 
                     contestRepository.save(contest);

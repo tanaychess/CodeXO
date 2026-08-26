@@ -18,7 +18,7 @@ function ContestLobby() {
     const [contest, setContest] = useState(null);
     const [loading, setLoading] = useState(true);
     const [joining, setJoining] = useState(false);
-    const [verifying, setVerifying] = useState(false); // Step 2 passkey validation
+    const [verifying, setVerifying] = useState(false);
     const [errorMsg, setErrorMsg] = useState("");
     const [timeRemaining, setTimeRemaining] = useState(0);
 
@@ -27,12 +27,6 @@ function ContestLobby() {
     const [passkey, setPasskey] = useState("");
     const [permissionsGranted, setPermissionsGranted] = useState(false);
     const [termsAccepted, setTermsAccepted] = useState(false);
-
-    // NOTE: the backend has no separate "verify only" endpoint — the only place
-    // a private-contest passkey is actually checked is inside POST /contests/{id}/join
-    // (ContestService.joinLobby). That call is safe to make twice (it's idempotent
-    // for a participant who hasn't completed the contest yet), so we use it here to
-    // do real, server-side passkey validation at Step 2, then skip re-joining later.
     const [hasJoinedLobby, setHasJoinedLobby] = useState(false);
     
     const videoRef = useRef(null);
@@ -60,7 +54,6 @@ function ContestLobby() {
         return () => clearInterval(interval);
     }, [contest]);
 
-    // Reattach video stream if user navigates back and forth between steps
     useEffect(() => {
         if (step === 3 && permissionsGranted && streamRef.current && videoRef.current) {
             videoRef.current.srcObject = streamRef.current;
@@ -76,7 +69,7 @@ function ContestLobby() {
             const start = new Date(res.data.startTime).getTime();
             setTimeRemaining(Math.max(0, Math.floor((start - now) / 1000)));
         } catch (err) {
-            setErrorMsg("Failed to load assessment details.");
+            setErrorMsg(err.response?.data?.message || "Failed to load assessment details.");
         } finally {
             setLoading(false);
         }
@@ -119,9 +112,6 @@ function ContestLobby() {
         if (step === 1) {
             setStep(2);
         } else if (step === 2) {
-            // STEP 2 Validation: verify the passkey for real, against the backend.
-            // There is no standalone "verify" endpoint — /contests/{id}/join is the
-            // only place the server checks the password, so we call it here.
             if (contest.isPrivate && !isHost) {
                 if (!passkey.trim()) {
                     setErrorMsg("Access code is required for private arenas.");
@@ -131,7 +121,7 @@ function ContestLobby() {
                 setVerifying(true);
                 try {
                     await API.post(`/contests/${id}/join`, null, {
-                        params: { password: passkey }
+                        params: { password: passkey.trim() }
                     });
                     setHasJoinedLobby(true);
                 } catch (err) {
@@ -166,12 +156,10 @@ function ContestLobby() {
         setJoining(true);
         setErrorMsg("");
         try {
-            // Already validated + joined during the passkey step — no need to hit
-            // the endpoint again, just enter.
             if (!hasJoinedLobby) {
                 const params = {};
                 if (contest.isPrivate && passkey) {
-                    params.password = passkey; // Matches backend @RequestParam
+                    params.password = passkey.trim();
                 }
                 await API.post(`/contests/${id}/join`, null, { params });
             }
@@ -285,7 +273,7 @@ function ContestLobby() {
                         </div>
                     )}
 
-                    {/* --- STEP 1: OVERVIEW --- */}
+                    {/* STEP 1: OVERVIEW */}
                     {step === 1 && (
                         <div className="wizard-pane animate-slide-in">
                             <div className="pane-header">
@@ -336,7 +324,7 @@ function ContestLobby() {
                         </div>
                     )}
 
-                    {/* --- STEP 2: AUTHENTICATION --- */}
+                    {/* STEP 2: AUTHENTICATION */}
                     {step === 2 && (
                         <div className="wizard-pane animate-slide-in">
                             <div className="pane-header">
@@ -386,7 +374,7 @@ function ContestLobby() {
                         </div>
                     )}
 
-                    {/* --- STEP 3: HARDWARE CHECK --- */}
+                    {/* STEP 3: HARDWARE CHECK */}
                     {step === 3 && (
                         <div className="wizard-pane animate-slide-in">
                             <div className="pane-header">
@@ -436,7 +424,7 @@ function ContestLobby() {
                         </div>
                     )}
 
-                    {/* --- STEP 4: RULES --- */}
+                    {/* STEP 4: RULES */}
                     {step === 4 && (
                         <div className="wizard-pane animate-slide-in">
                             <div className="pane-header">

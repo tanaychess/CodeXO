@@ -2,13 +2,13 @@
 
 /* TOP CONTEST PROCTORING BAR */
 .contest-workspace-header {
-  height: 54px;
+  height: 52px;
   background-color: #18181b;
   color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 20px;
+  padding: 0 16px;
   border-bottom: 1px solid #27272a;
   flex-shrink: 0;
   z-index: 60;
@@ -22,14 +22,14 @@
 
 .contest-title-brand h3 {
   margin: 0;
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 800;
   color: #ffffff;
   letter-spacing: -0.01em;
 }
 
 .proctor-status-tag {
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 800;
   color: #ef4444;
   letter-spacing: 0.05em;
@@ -40,7 +40,7 @@
   display: flex;
   gap: 6px;
   background-color: #27272a;
-  padding: 4px;
+  padding: 3px 4px;
   border-radius: 8px;
 }
 
@@ -51,7 +51,7 @@
   background: transparent;
   border: 1px solid transparent;
   color: #a1a1aa;
-  padding: 5px 12px;
+  padding: 4px 10px;
   border-radius: 6px;
   font-size: 12px;
   font-weight: 700;
@@ -76,7 +76,7 @@
 }
 
 .prob-name {
-  max-width: 110px;
+  max-width: 120px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -85,7 +85,26 @@
 .contest-proctor-hud {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+}
+
+.enter-fullscreen-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background-color: #27272a;
+  border: 1px solid #3f3f46;
+  color: #f4f4f5;
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.enter-fullscreen-btn:hover {
+  background-color: #3f3f46;
+  color: #ffffff;
 }
 
 .hud-metric-box {
@@ -94,7 +113,7 @@
   gap: 6px;
   background-color: #27272a;
   border: 1px solid #3f3f46;
-  padding: 5px 12px;
+  padding: 4px 10px;
   border-radius: 6px;
   font-size: 12px;
   font-weight: 700;
@@ -103,7 +122,7 @@
 
 .timer-countdown {
   font-family: 'JetBrains Mono', monospace;
-  font-size: 13px;
+  font-size: 12.5px;
   color: #ef4444;
 }
 
@@ -113,7 +132,7 @@
   color: #ef4444;
 }
 
-/* MODAL BACKDROP (Shared between Proctor and Confirm modals) */
+/* MODAL BACKDROP */
 .proctor-modal-backdrop {
   position: fixed;
   top: 0;
@@ -144,87 +163,10 @@
   animation: proctorPulse 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* EXIT CONFIRMATION MODAL */
-.contest-confirm-modal-card {
-  background-color: #ffffff;
-  border-radius: 16px;
-  padding: 32px;
-  max-width: 420px;
-  width: 90%;
-  text-align: center;
-  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  animation: modalPopIn 0.2s ease-out;
-}
-
-@keyframes modalPopIn {
-  from { transform: scale(0.95); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
-}
-
-.modal-header-icon {
-  width: 56px;
-  height: 56px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 16px;
-}
-
-.bg-red-tint {
-  background-color: rgba(239, 68, 68, 0.1);
-}
-
-.contest-confirm-modal-card h2 {
-  font-size: 20px;
-  font-weight: 800;
-  color: #18181b;
-  margin: 0 0 12px 0;
-}
-
-.contest-confirm-modal-card p {
-  font-size: 14px;
-  color: #52525b;
-  margin: 0 0 24px 0;
-  line-height: 1.6;
-}
-
-.modal-action-buttons {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  width: 100%;
-}
-
-.modal-action-buttons button {
-  flex: 1;
-  padding: 10px;
-  font-size: 13.5px;
-  font-weight: 700;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-/* SHARED ANIMATIONS & UTILS */
-@keyframes proctorPulse {
-  from { transform: scale(0.92); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
-}
-
 .proctor-warning-icon {
   color: #ef4444;
   margin-bottom: 12px;
   animation: iconBlink 1s infinite ease-in-out;
-}
-
-@keyframes iconBlink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
 }
 
 .strike-count-badge {
@@ -240,8 +182,9 @@
 
 .proctor-subnote {
   font-size: 11.5px !important;
-  color: #a1a1aa !important;
+  color: #71717a !important;
   margin-bottom: 20px !important;
+  line-height: 1.5;
 }
 
 .re-enter-fullscreen-btn {
@@ -259,4 +202,98 @@
 
 .re-enter-fullscreen-btn:hover {
   background-color: #dc2626;
+}
+
+/* EXIT CONFIRMATION MODAL */
+.contest-confirm-modal-card {
+  background-color: #ffffff;
+  border-radius: 16px;
+  padding: 32px;
+  max-width: 420px;
+  width: 90%;
+  text-align: center;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: modalPopIn 0.2s ease-out;
+}
+
+.modal-header-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 16px;
+}
+
+.bg-red-tint {
+  background-color: rgba(239, 68, 68, 0.1);
+}
+
+.contest-confirm-modal-card h2 {
+  font-size: 18px;
+  font-weight: 800;
+  color: #18181b;
+  margin: 0 0 10px 0;
+}
+
+.contest-confirm-modal-card p {
+  font-size: 13.5px;
+  color: #52525b;
+  margin: 0 0 24px 0;
+  line-height: 1.55;
+}
+
+.modal-action-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.hq-discard-btn {
+  flex: 1;
+  padding: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 8px;
+  background-color: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  color: #18181b;
+  cursor: pointer;
+}
+
+.hq-submit-btn {
+  flex: 1;
+  padding: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 8px;
+  background-color: #ef4444;
+  border: 1px solid transparent;
+  color: #ffffff;
+  cursor: pointer;
+}
+
+.hq-submit-btn:hover {
+  background-color: #dc2626;
+}
+
+@keyframes proctorPulse {
+  from { transform: scale(0.92); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@keyframes modalPopIn {
+  from { transform: scale(0.95); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+@keyframes iconBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
 }

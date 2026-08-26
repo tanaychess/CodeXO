@@ -6,14 +6,10 @@ import {
     HardDrive,
     Layers,
     Code2,
-    Terminal,
     Play,
     Send,
-    CheckCircle2,
-    XCircle,
     ChevronDown,
     ChevronUp,
-    ArrowLeftRight,
     LayoutGrid,
     Eye,
     EyeOff,
@@ -23,11 +19,20 @@ import {
     AlertTriangle,
     AlertCircle,
     LogOut,
-    Maximize2
+    Maximize2,
+    ZoomIn,
+    ZoomOut,
+    Copy,
+    Check,
+    RotateCcw,
+    HelpCircle
 } from "lucide-react";
 import API from "../../services/api";
 import "./ContestWorkspace.css";
 import { useAuth } from "../../context/AuthContext";
+
+const MIN_FONT_SIZE = 11;
+const MAX_FONT_SIZE = 20;
 
 function ContestWorkspace() {
     const { id } = useParams();
@@ -44,7 +49,7 @@ function ContestWorkspace() {
     const [showExitModal, setShowExitModal] = useState(false);
     const [warningMessage, setWarningMessage] = useState("");
     const [isDisqualified, setIsDisqualified] = useState(false);
-    const [isFullscreenActive, setIsFullscreenActive] = useState(false);
+    const [isFullscreenActive, setIsFullscreenActive] = useState(true);
 
     // Active Problem Core State
     const [loading, setLoading] = useState(true);
@@ -55,6 +60,7 @@ function ContestWorkspace() {
     const [submitting, setSubmitting] = useState(false);
     const [actionType, setActionType] = useState("");
     const [testCaseArray, setTestCaseArray] = useState([]);
+    const [selectedCaseIdx, setSelectedCaseIdx] = useState(0);
     const [errorLineNumber, setErrorLineNumber] = useState(null);
 
     // Panel Controls
@@ -62,16 +68,18 @@ function ContestWorkspace() {
     const [isConsoleExpanded, setIsConsoleExpanded] = useState(true);
     const containerRef = useRef(null);
     const [leftWidthPercent, setLeftWidthPercentage] = useState(42);
-    const [consoleHeightPx, setConsoleHeightPx] = useState(380);
+    const [consoleHeightPx, setConsoleHeightPx] = useState(270);
 
     // Editor State
-    const [fontSize] = useState(13.5);
+    const [fontSize, setFontSize] = useState(13.5);
+    const [copyFeedback, setCopyFeedback] = useState(false);
     const textareaRef = useRef(null);
     const lineNumbersRef = useRef(null);
     const codeCacheRef = useRef({}); 
     const prevLanguageRef = useRef(language);
     const autoSubmitTriggeredRef = useRef(false);
     const lastStrikeTimestampRef = useRef(0);
+    const proctoringInitializedRef = useRef(false);
 
     const handleAutoSubmitAll = useCallback(async (reason) => {
         if (autoSubmitTriggeredRef.current) return;
@@ -97,6 +105,76 @@ function ContestWorkspace() {
         }
     }, [id, navigate]);
 
+    const formatCodeString = (rawCode) => {
+        if (!rawCode) return "";
+        return rawCode.replace(/\\n/g, "\n").replace(/\\t/g, "    ").replace(/\\r/g, "");
+    };
+
+    const getStarterForLanguage = (problemRef, lang) => {
+        if (!problemRef) return "";
+        const lowerLang = (lang || "").toLowerCase();
+        if (lowerLang === "java") return problemRef.starterCodeJava || problemRef.starter_code_java || "public class Solution {\n    public static void main(String[] args) {\n        // Write your solution here\n    }\n}";
+        if (lowerLang === "cpp") return problemRef.starterCodeCpp || problemRef.starter_code_cpp || "#include <iostream>\nusing namespace std;\n\nint main() {\n    return 0;\n}";
+        if (lowerLang === "python") return problemRef.starterCodePython || problemRef.starter_code_python || "def main():\n    pass\n\nif __name__ == '__main__':\n    main()";
+        if (lowerLang === "javascript") return problemRef.starterCodeJavaScript || problemRef.starter_code_javascript || 'const fs = require("fs");\n\nfunction main() {\n    const input = fs.readFileSync(0, "utf-8").trim();\n}\n\nmain();';
+        return "";
+    };
+
+    const normalizeCases = (rawInput, rawOutput) => {
+        const inputs = rawInput ? rawInput.split("---case---").map((v) => v.trim()).filter(Boolean) : [];
+        const outputs = rawOutput ? rawOutput.split("---case---").map((v) => v.trim()).filter(Boolean) : [];
+        if (inputs.length === 0 && rawInput) inputs.push(rawInput.trim());
+        if (outputs.length === 0 && rawOutput) outputs.push(rawOutput.trim());
+
+        return inputs.map((input, index) => ({
+            id: index + 1,
+            status: "PENDING",
+            input: formatCodeString(input),
+            expected: formatCodeString(outputs[index] || ""),
+            actual: "",
+            time: 0,
+            memory: 0,
+            hidden: false
+        }));
+    };
+
+    const loadProblemIntoEditor = useCallback((problemObj) => {
+        setOutput("");
+        setMetrics(null);
+        setErrorLineNumber(null);
+        setSelectedCaseIdx(0);
+
+        let parsedCases = [];
+        if (Array.isArray(problemObj.testCases) && problemObj.testCases.length > 0) {
+            const publicOnly = problemObj.testCases.filter((tc) => tc.isSample === true || tc.hidden === false || tc.is_sample === true);
+            const displaySet = publicOnly.length > 0 ? publicOnly : problemObj.testCases;
+
+            parsedCases = displaySet.map((tc, idx) => ({
+                id: tc.id || idx + 1,
+                status: "PENDING",
+                input: formatCodeString(tc.input || ""),
+                expected: formatCodeString(tc.expectedOutput || tc.expected || ""),
+                actual: "",
+                time: 0,
+                memory: 0,
+                hidden: tc.hidden || false
+            }));
+        } else {
+            parsedCases = normalizeCases(problemObj.sampleInput, problemObj.sampleOutput);
+        }
+        setTestCaseArray(parsedCases);
+
+        const allowedLangs = problemObj.allowedLanguages
+            ? problemObj.allowedLanguages.map((l) => l.toLowerCase())
+            : ["java", "cpp", "python", "javascript"];
+
+        const activeLang = allowedLangs.includes(language.toLowerCase()) ? language : allowedLangs[0] || "java";
+        setLanguage(activeLang);
+
+        const cachedCode = codeCacheRef.current[activeProblemIndex]?.[activeLang];
+        setCode(cachedCode !== undefined ? cachedCode : formatCodeString(getStarterForLanguage(problemObj, activeLang)));
+    }, [activeProblemIndex, language]);
+
     const fetchContestDetails = useCallback(async () => {
         setLoading(true);
         try {
@@ -110,7 +188,6 @@ function ContestWorkspace() {
                 return;
             }
 
-            // Calculate personalized duration countdown
             if (typeof contestData.remainingSeconds === "number") {
                 setTimeRemaining(contestData.remainingSeconds);
             } else {
@@ -164,13 +241,12 @@ function ContestWorkspace() {
         } finally {
             setLoading(false);
         }
-    }, [id, navigate]);
+    }, [id, navigate, loadProblemIntoEditor]);
 
     useEffect(() => {
         if (id) fetchContestDetails();
     }, [id, fetchContestDetails]);
 
-    // Fixed countdown timer (Finding 5.1: Removed timeRemaining from dependencies)
     useEffect(() => {
         if (!contest || isDisqualified) return;
 
@@ -188,11 +264,11 @@ function ContestWorkspace() {
         return () => clearInterval(interval);
     }, [contest, isDisqualified, handleAutoSubmitAll]);
 
-    // Fixed Proctoring & Fullscreen management with Debouncing (Finding 5.2)
     const triggerStrikeWarning = useCallback(async (message) => {
+        if (!proctoringInitializedRef.current) return;
+        
         const now = Date.now();
-        // Debounce violation alerts within 1.5 seconds to prevent double strikes from tab changes
-        if (now - lastStrikeTimestampRef.current < 1500) return;
+        if (now - lastStrikeTimestampRef.current < 2000) return;
         lastStrikeTimestampRef.current = now;
 
         try {
@@ -219,8 +295,11 @@ function ContestWorkspace() {
                     setIsFullscreenActive(true);
                 }
             } catch (err) {
-                console.warn("Fullscreen request denied by browser policy:", err);
-                setIsFullscreenActive(false);
+                console.warn("Fullscreen request requires user interaction:", err);
+            } finally {
+                setTimeout(() => {
+                    proctoringInitializedRef.current = true;
+                }, 2000);
             }
         };
 
@@ -230,13 +309,13 @@ function ContestWorkspace() {
             const inFull = !!document.fullscreenElement;
             setIsFullscreenActive(inFull);
 
-            if (!inFull && !isDisqualified && !autoSubmitTriggeredRef.current) {
+            if (!inFull && !isDisqualified && !autoSubmitTriggeredRef.current && proctoringInitializedRef.current) {
                 triggerStrikeWarning("You exited full screen mode! Please maintain full screen during the contest.");
             }
         };
 
         const handleVisibilityChange = () => {
-            if (document.hidden && !isDisqualified && !autoSubmitTriggeredRef.current) {
+            if (document.hidden && !isDisqualified && !autoSubmitTriggeredRef.current && proctoringInitializedRef.current) {
                 triggerStrikeWarning("Tab switching detected! Tab switching is strictly prohibited.");
             }
         };
@@ -254,7 +333,7 @@ function ContestWorkspace() {
         if (problemsList.length > 0 && problemsList[activeProblemIndex]) {
             loadProblemIntoEditor(problemsList[activeProblemIndex]);
         }
-    }, [activeProblemIndex, problemsList]);
+    }, [activeProblemIndex, problemsList, loadProblemIntoEditor]);
 
     useEffect(() => {
         if (!problemsList[activeProblemIndex]) return;
@@ -271,75 +350,6 @@ function ContestWorkspace() {
         setCode(cachedCode !== undefined ? cachedCode : formatCodeString(getStarterForLanguage(currentProblem, language)));
         prevLanguageRef.current = language;
     }, [language, activeProblemIndex, problemsList]);
-
-    const loadProblemIntoEditor = (problemObj) => {
-        setOutput("");
-        setMetrics(null);
-        setErrorLineNumber(null);
-
-        let parsedCases = [];
-        if (Array.isArray(problemObj.testCases) && problemObj.testCases.length > 0) {
-            const publicOnly = problemObj.testCases.filter((tc) => tc.isSample === true || tc.hidden === false);
-            const displaySet = publicOnly.length > 0 ? publicOnly : problemObj.testCases;
-
-            parsedCases = displaySet.map((tc, idx) => ({
-                id: tc.id || idx + 1,
-                status: "PENDING",
-                input: formatCodeString(tc.input || ""),
-                expected: formatCodeString(tc.expectedOutput || tc.expected || ""),
-                actual: "",
-                time: 0,
-                memory: 0,
-                hidden: tc.hidden || false
-            }));
-        } else {
-            parsedCases = normalizeCases(problemObj.sampleInput, problemObj.sampleOutput);
-        }
-        setTestCaseArray(parsedCases);
-
-        const allowedLangs = problemObj.allowedLanguages
-            ? problemObj.allowedLanguages.map((l) => l.toLowerCase())
-            : ["java", "cpp", "python", "javascript"];
-
-        const activeLang = allowedLangs.includes(language.toLowerCase()) ? language : allowedLangs[0] || "java";
-        setLanguage(activeLang);
-
-        const cachedCode = codeCacheRef.current[activeProblemIndex]?.[activeLang];
-        setCode(cachedCode !== undefined ? cachedCode : formatCodeString(getStarterForLanguage(problemObj, activeLang)));
-    };
-
-    const formatCodeString = (rawCode) => {
-        if (!rawCode) return "";
-        return rawCode.replace(/\\n/g, "\n").replace(/\\t/g, "    ").replace(/\\r/g, "");
-    };
-
-    const getStarterForLanguage = (problemRef, lang) => {
-        if (!problemRef) return "";
-        const lowerLang = (lang || "").toLowerCase();
-        if (lowerLang === "java") return problemRef.starterCodeJava || problemRef.starter_code_java || "public class Solution {\n    public static void main(String[] args) {\n        // Code\n    }\n}";
-        if (lowerLang === "cpp") return problemRef.starterCodeCpp || problemRef.starter_code_cpp || "#include <iostream>\nusing namespace std;\n\nint main() {\n    return 0;\n}";
-        if (lowerLang === "python") return problemRef.starterCodePython || problemRef.starter_code_python || "def main():\n    pass\n\nif __name__ == '__main__':\n    main()";
-        if (lowerLang === "javascript") return problemRef.starterCodeJavaScript || problemRef.starter_code_javascript || 'const fs = require("fs");\nfunction main() {\n    const input = fs.readFileSync(0, "utf-8").trim();\n}\nmain();';
-        return "";
-    };
-
-    const normalizeCases = (rawInput, rawOutput) => {
-        const inputs = rawInput ? rawInput.split("---case---").map((v) => v.trim()).filter(Boolean) : [];
-        const outputs = rawOutput ? rawOutput.split("---case---").map((v) => v.trim()).filter(Boolean) : [];
-        if (inputs.length === 0 && rawInput) inputs.push(rawInput.trim());
-        if (outputs.length === 0 && rawOutput) outputs.push(rawOutput.trim());
-
-        return inputs.map((input, index) => ({
-            id: index + 1,
-            status: "PENDING",
-            input: formatCodeString(input),
-            expected: formatCodeString(outputs[index] || ""),
-            actual: "",
-            time: 0,
-            memory: 0,
-            hidden: false
-        }));
-    };
 
     const formatTimeRemaining = (seconds) => {
         const hrs = Math.floor(seconds / 3600);
@@ -376,16 +386,34 @@ function ContestWorkspace() {
 
     const mapRuntimeCases = (results, existingCases = []) => {
         if (!Array.isArray(results) || results.length === 0) return existingCases;
-        return results.map((runtimeData, index) => ({
-            id: runtimeData.id || index + 1,
-            status: runtimeData.status || "RUNTIME_ERROR",
-            input: runtimeData.input != null ? formatCodeString(runtimeData.input) : "Hidden Input",
-            expected: runtimeData.expected != null ? formatCodeString(runtimeData.expected) : "Hidden Expected",
-            actual: formatCodeString(runtimeData.actual ?? runtimeData.output ?? runtimeData.errorMessage ?? ""),
-            time: Number(runtimeData.executionTime || 0),
-            memory: Number(runtimeData.memoryUsed || 0),
-            hidden: runtimeData.hidden || false
-        }));
+
+        if (results.length > existingCases.length) {
+            return results.map((runtimeData, index) => ({
+                id: runtimeData.id || index + 1,
+                status: runtimeData.status || "RUNTIME_ERROR",
+                input: runtimeData.input != null ? formatCodeString(runtimeData.input) : "Hidden Input",
+                expected: runtimeData.expected != null ? formatCodeString(runtimeData.expected) : "Hidden Expected",
+                actual: formatCodeString(runtimeData.actual ?? runtimeData.output ?? runtimeData.errorMessage ?? ""),
+                time: Number(runtimeData.executionTime || 0),
+                memory: Number(runtimeData.memoryUsed || 0),
+                hidden: runtimeData.hidden || false
+            }));
+        }
+
+        return existingCases.map((existingCase, index) => {
+            const runtimeData = results[index];
+            if (!runtimeData) return existingCase;
+
+            return {
+                ...existingCase,
+                status: runtimeData.status || "RUNTIME_ERROR",
+                input: runtimeData.input != null ? formatCodeString(runtimeData.input) : existingCase.input,
+                expected: runtimeData.expected != null ? formatCodeString(runtimeData.expected) : existingCase.expected,
+                actual: formatCodeString(runtimeData.actual ?? runtimeData.output ?? runtimeData.errorMessage ?? ""),
+                time: Number(runtimeData.executionTime || 0),
+                memory: Number(runtimeData.memoryUsed || 0)
+            };
+        });
     };
 
     const isPassedStatus = (status) => status === "SUCCESS" || status === "ACCEPTED";
@@ -412,12 +440,12 @@ function ContestWorkspace() {
                 memory: Number(response.data.memoryUsed || 0)
             });
 
-            if (response.data.output) {
+            if (response.data.output && !results.length) {
                 setOutput(response.data.output);
                 setErrorLineNumber(extractErrorLineNumber(response.data.output));
             }
         } catch (error) {
-            const backendMessage = error.response?.data?.message || "Runtime Error: Sandbox execution failed.";
+            const backendMessage = error.response?.data?.message || error.response?.data?.error || "Runtime Error: Execution pipeline failed.";
             setOutput(backendMessage);
             setErrorLineNumber(extractErrorLineNumber(backendMessage));
             setMetrics({ status: "COMPILATION_ERROR", time: 0, memory: 0 });
@@ -457,13 +485,13 @@ function ContestWorkspace() {
                 memory: Number(submissionData.memoryUsed || 0)
             });
 
-            if (submissionData.output || submissionData.errorMessage) {
+            if ((submissionData.output || submissionData.errorMessage) && !results.length) {
                 const errText = submissionData.output || submissionData.errorMessage;
                 setOutput(errText);
                 setErrorLineNumber(extractErrorLineNumber(errText));
             }
         } catch (error) {
-            const backendMessage = error.response?.data?.message || "Compiler Error: Evaluation pipeline failed.";
+            const backendMessage = error.response?.data?.message || error.response?.data?.error || "Compiler Error: Evaluation pipeline failed.";
             setOutput(backendMessage);
             setErrorLineNumber(extractErrorLineNumber(backendMessage));
             setMetrics({ status: "COMPILATION_ERROR", time: 0, memory: 0 });
@@ -515,7 +543,7 @@ function ContestWorkspace() {
             const deltaY = startY - moveEvent.clientY;
             const newHeight = startHeight + deltaY;
             const maxHeight = stageHeight * 0.85;
-            if (newHeight > 120 && newHeight < maxHeight) setConsoleHeightPx(newHeight);
+            if (newHeight > 100 && newHeight < maxHeight) setConsoleHeightPx(newHeight);
         };
         const handleMouseUp = () => {
             document.removeEventListener("mousemove", handleMouseMove);
@@ -558,6 +586,26 @@ function ContestWorkspace() {
         if (lineNumbersRef.current) lineNumbersRef.current.scrollTop = e.target.scrollTop;
     };
 
+    const handleCopyCode = async () => {
+        try {
+            await navigator.clipboard.writeText(code);
+            setCopyFeedback(true);
+            setTimeout(() => setCopyFeedback(false), 1500);
+        } catch {}
+    };
+
+    const handleResetCode = () => {
+        if (!window.confirm("Reset code to starter template? Your edits for this problem will be lost.")) return;
+        delete codeCacheRef.current[activeProblemIndex]?.[language];
+        const currentProblem = problemsList[activeProblemIndex];
+        setCode(formatCodeString(getStarterForLanguage(currentProblem, language)));
+        setErrorLineNumber(null);
+    };
+
+    const adjustFontSize = (delta) => {
+        setFontSize((prev) => Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, prev + delta)));
+    };
+
     if (loading) {
         return (
             <div className="workspace-loader-container">
@@ -570,6 +618,9 @@ function ContestWorkspace() {
     const currentProblem = problemsList[activeProblemIndex];
     const lineCount = code.split("\n").length;
     const passedCount = testCaseArray.filter((tc) => isPassedStatus(tc.status)).length;
+    const evaluatedCount = testCaseArray.filter((tc) => tc.status !== "PENDING").length;
+    const hasVerdicts = evaluatedCount > 0;
+    const currentCase = testCaseArray[selectedCaseIdx] || testCaseArray[0];
 
     return (
         <div className="workspace-layout full-frame-stage contest-mode-stage animate-fade-in">
@@ -616,6 +667,7 @@ function ContestWorkspace() {
 
             {/* MAIN WORKSPACE PANES */}
             <div className="workspace-panes-container" ref={containerRef}>
+                {/* LEFT DESCRIPTION PANE */}
                 <div
                     className={`workspace-left-pane ${!isLeftPaneVisible ? "pane-collapsed-hidden" : ""}`}
                     style={{ width: isLeftPaneVisible ? `${leftWidthPercent}%` : "0px" }}
@@ -654,12 +706,16 @@ function ContestWorkspace() {
                     </div>
                 </div>
 
+                {/* HORIZONTAL RESIZER */}
                 {isLeftPaneVisible && (
-                    <div className="workspace-drag-handle-h" onMouseDown={startHorizontalResize}>
-                        <ArrowLeftRight size={12} className="drag-icon-indicator" />
-                    </div>
+                    <div 
+                        className="workspace-drag-handle-h" 
+                        onMouseDown={startHorizontalResize}
+                        title="Drag to resize"
+                    />
                 )}
 
+                {/* RIGHT CODE & TESTCASE PANE */}
                 <div className="workspace-right-pane">
                     <div className="editor-controls-bar">
                         <div className="controls-left">
@@ -684,9 +740,32 @@ function ContestWorkspace() {
                                 <option value="javascript">JavaScript (Node.js)</option>
                             </select>
                         </div>
+
+                        <div className="controls-right">
+                            <div className="font-size-control">
+                                <button className="icon-only-btn" onClick={() => adjustFontSize(-0.5)} title="Decrease font size" disabled={fontSize <= MIN_FONT_SIZE}>
+                                    <ZoomOut size={13} />
+                                </button>
+                                <span className="font-size-indicator">{fontSize}px</span>
+                                <button className="icon-only-btn" onClick={() => adjustFontSize(0.5)} title="Increase font size" disabled={fontSize >= MAX_FONT_SIZE}>
+                                    <ZoomIn size={13} />
+                                </button>
+                            </div>
+                            <div className="header-divider small"></div>
+                            <button className="icon-only-btn" onClick={handleCopyCode} title="Copy code">
+                                {copyFeedback ? <Check size={14} className="text-pass" /> : <Copy size={14} />}
+                            </button>
+                            <button className="icon-only-btn" onClick={handleResetCode} title="Reset code" disabled={submitting}>
+                                <RotateCcw size={14} />
+                            </button>
+                            <button className="icon-only-btn" title={"Shortcuts:\nCtrl/Cmd + Enter — Run code\nCtrl/Cmd + Shift + Enter — Submit"}>
+                                <HelpCircle size={14} />
+                            </button>
+                        </div>
                     </div>
 
                     <div className="workspace-main-stage">
+                        {/* CODE TEXTAREA SHELL */}
                         <div className="code-input-wrapper">
                             <div className="code-editor-shell">
                                 <div className="line-numbers-gutter" ref={lineNumbersRef} aria-hidden="true">
@@ -721,56 +800,91 @@ function ContestWorkspace() {
                             </div>
                         </div>
 
-                        <div className={`execution-output-panel ${!isConsoleExpanded ? "console-collapsed" : ""}`} style={{ height: isConsoleExpanded ? `${consoleHeightPx}px` : "40px" }}>
+                        {/* CLEAN TESTCASES & EVALUATION PANEL */}
+                        <div className={`testcases-panel ${!isConsoleExpanded ? "console-collapsed" : ""}`} style={{ height: isConsoleExpanded ? `${consoleHeightPx}px` : "36px" }}>
                             {isConsoleExpanded && (
-                                <div className="workspace-drag-handle-v" onMouseDown={startVerticalResize} title="Drag to resize console" />
+                                <div className="workspace-drag-handle-v" onMouseDown={startVerticalResize} title="Drag to resize" />
                             )}
-                            <div className="output-header" onClick={() => setIsConsoleExpanded(!isConsoleExpanded)}>
-                                <div className="terminal-title">
-                                    <Terminal size={14} />
-                                    <span>Contest Evaluation Terminal ({testCaseArray.length})</span>
-                                </div>
-                                <div className="terminal-header-actions">
-                                    {metrics && (
-                                        <span className={`metrics-badge animate-fade-in ${isPassedStatus(metrics.status) ? "status-accepted" : "status-failed"}`}>
-                                            Verdict: {metrics.status} | <Clock size={11} className="inline-spacer" /> {formatRuntime(metrics.time)} | <Cpu size={11} className="inline-spacer" /> {formatMemory(metrics.memory)}
+                            <div className="panel-header-bar" onClick={() => setIsConsoleExpanded(!isConsoleExpanded)}>
+                                <div className="panel-tabs-row">
+                                    <span className="panel-title font-semibold">Testcase Results</span>
+                                    {hasVerdicts && metrics && (
+                                        <span className={`status-pill ${isPassedStatus(metrics.status) ? "status-accepted" : "status-failed"}`}>
+                                            {metrics.status} ({passedCount}/{testCaseArray.length} Passed)
                                         </span>
                                     )}
-                                    <div className="header-divider small"></div>
-                                    {isConsoleExpanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                                </div>
+                                <div className="panel-header-actions">
+                                    {hasVerdicts && metrics && (
+                                        <div className="metric-tags">
+                                            <span><Clock size={11} /> {formatRuntime(metrics.time)}</span>
+                                            <span><Cpu size={11} /> {formatMemory(metrics.memory)}</span>
+                                        </div>
+                                    )}
+                                    <button className="collapse-toggle-btn">
+                                        {isConsoleExpanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
+                                    </button>
                                 </div>
                             </div>
 
                             {isConsoleExpanded && (
-                                <div className="terminal-body custom-scroll">
-                                    {metrics && (
-                                        <div className={`verdict-hero-banner ${isPassedStatus(metrics.status) ? "banner-accepted" : "banner-failed"}`}>
-                                            <div className="banner-status-badge flex-cell-center gap-2">
-                                                {isPassedStatus(metrics.status) ? (
-                                                    <CheckCircle2 size={18} className="text-pass" />
-                                                ) : (
-                                                    <XCircle size={18} className="text-fail" />
-                                                )}
-                                                <h3 className="banner-status-title">{metrics.status || "EVALUATED"}</h3>
-                                            </div>
-
-                                            <div className="banner-metrics-pills">
-                                                <span className="banner-metric-pill"><Clock size={12} /> {formatRuntime(metrics.time)}</span>
-                                                <span className="banner-metric-pill"><Cpu size={12} /> {formatMemory(metrics.memory)}</span>
-                                                <span className="banner-metric-pill"><CheckCircle2 size={12} /> {passedCount}/{testCaseArray.length} Passed</span>
-                                            </div>
+                                <div className="panel-body custom-scroll">
+                                    {/* Critical Compiler/Runtime Error Container */}
+                                    {output && (
+                                        <div className="compiler-error-container">
+                                            {errorLineNumber && (
+                                                <div className="compiler-line-badge">
+                                                    <AlertTriangle size={13} />
+                                                    <span>Line {errorLineNumber} Error</span>
+                                                </div>
+                                            )}
+                                            <pre className="compiler-error-text font-mono">{output}</pre>
                                         </div>
                                     )}
 
-                                    {output && (
-                                        <div className="output-body-terminal-wrap">
-                                            {errorLineNumber && (
-                                                <div className="compiler-line-alert">
-                                                    <AlertTriangle size={13} />
-                                                    <span>Error detected at line {errorLineNumber} in source code.</span>
+                                    {/* Testcase Tabs */}
+                                    {testCaseArray.length > 0 && (
+                                        <div className="testcase-tab-bar">
+                                            {testCaseArray.map((tc, idx) => {
+                                                const evaluated = tc.status !== "PENDING";
+                                                const passed = isPassedStatus(tc.status);
+                                                return (
+                                                    <button
+                                                        key={tc.id || idx}
+                                                        className={`tc-tab-btn ${selectedCaseIdx === idx ? "active" : ""}`}
+                                                        onClick={() => setSelectedCaseIdx(idx)}
+                                                    >
+                                                        {evaluated && (
+                                                            <span className={`status-dot ${passed ? "dot-pass" : "dot-fail"}`} />
+                                                        )}
+                                                        Case {idx + 1}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+
+                                    {/* Selected Testcase Details */}
+                                    {currentCase && (
+                                        <div className="case-detail-container">
+                                            <div className="io-group">
+                                                <label className="io-label">Input</label>
+                                                <div className="io-box font-mono">{currentCase.input || "—"}</div>
+                                            </div>
+
+                                            {currentCase.status !== "PENDING" && (
+                                                <div className="io-group">
+                                                    <label className="io-label">Your Output</label>
+                                                    <div className={`io-box font-mono ${isPassedStatus(currentCase.status) ? "text-pass" : "text-fail"}`}>
+                                                        {currentCase.actual || "No stdout"}
+                                                    </div>
                                                 </div>
                                             )}
-                                            <pre className="output-body-terminal font-mono">{output}</pre>
+
+                                            <div className="io-group">
+                                                <label className="io-label">Expected Output</label>
+                                                <div className="io-box font-mono">{currentCase.expected || "—"}</div>
+                                            </div>
                                         </div>
                                     )}
                                 </div>
@@ -780,6 +894,7 @@ function ContestWorkspace() {
                 </div>
             </div>
 
+            {/* BOTTOM FOOTER */}
             <footer className="editor-actions-footer">
                 <button className="back-to-library-btn flex-cell-center" onClick={() => setShowExitModal(true)}>
                     <ChevronLeft size={14} className="inline-spacer" />

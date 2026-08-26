@@ -1,13 +1,16 @@
 package com.codexo.service.impl;
 
 import com.codexo.dto.ProblemDto;
+import com.codexo.dto.TestCaseDto;
 import com.codexo.entity.Problem;
 import com.codexo.entity.TestCase;
 import com.codexo.exception.ResourceNotFoundException;
 import com.codexo.repository.ProblemRepository;
+import com.codexo.repository.SubmissionRepository;
 import com.codexo.service.ProblemService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,12 +22,15 @@ import java.util.stream.Collectors;
 public class ProblemServiceImpl implements ProblemService {
 
     private final ProblemRepository problemRepository;
+    private final SubmissionRepository submissionRepository;
 
-    public ProblemServiceImpl(ProblemRepository problemRepository) {
+    public ProblemServiceImpl(ProblemRepository problemRepository, SubmissionRepository submissionRepository) {
         this.problemRepository = problemRepository;
+        this.submissionRepository = submissionRepository;
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<ProblemDto> getAllProblems() {
         return problemRepository.findAll().stream()
                 .map(this::mapToDto)
@@ -32,6 +38,7 @@ public class ProblemServiceImpl implements ProblemService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<ProblemDto> getProblemsByTopic(String topic) {
         return problemRepository.findByTopic(topic).stream()
                 .map(this::mapToDto)
@@ -39,8 +46,9 @@ public class ProblemServiceImpl implements ProblemService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public ProblemDto getProblemById(Long id) {
-        Problem problem = problemRepository.findById(id)
+        Problem problem = problemRepository.findByIdWithTestCases(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + id));
         return mapToDto(problem);
     }
@@ -81,6 +89,8 @@ public class ProblemServiceImpl implements ProblemService {
         problem.setStarterCodeCpp(problemDto.getStarterCodeCpp());
         problem.setStarterCodePython(problemDto.getStarterCodePython());
         problem.setStarterCodeJavaScript(problemDto.getStarterCodeJavaScript());
+        problem.setTimeLimit(problemDto.getTimeLimit() != null ? problemDto.getTimeLimit() : 5.0);
+        problem.setMemoryLimit(problemDto.getMemoryLimit() != null ? problemDto.getMemoryLimit() : 256.0);
         problem.setConstraints(problemDto.getConstraints());
         problem.setInputFormat(problemDto.getInputFormat());
         problem.setOutputFormat(problemDto.getOutputFormat());
@@ -121,6 +131,15 @@ public class ProblemServiceImpl implements ProblemService {
     public void deleteProblem(Long id) {
         Problem problem = problemRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Problem not found with id: " + id));
+
+        problemRepository.removeProblemFromContests(id);
+
+        if (submissionRepository != null) {
+            try {
+                submissionRepository.deleteByProblemId(id);
+            } catch (Exception ignored) {}
+        }
+
         problemRepository.delete(problem);
     }
 
@@ -135,6 +154,8 @@ public class ProblemServiceImpl implements ProblemService {
         dto.setStarterCodeCpp(problem.getStarterCodeCpp());
         dto.setStarterCodePython(problem.getStarterCodePython());
         dto.setStarterCodeJavaScript(problem.getStarterCodeJavaScript());
+        dto.setTimeLimit(problem.getTimeLimit());
+        dto.setMemoryLimit(problem.getMemoryLimit());
         dto.setConstraints(problem.getConstraints());
         dto.setInputFormat(problem.getInputFormat());
         dto.setOutputFormat(problem.getOutputFormat());
@@ -144,6 +165,20 @@ public class ProblemServiceImpl implements ProblemService {
         dto.setSampleOutput(problem.getSampleOutput());
         dto.setCreatedAt(problem.getCreatedAt());
         dto.setUpdatedAt(problem.getUpdatedAt());
+
+        if (problem.getTestCases() != null) {
+            dto.setTestCases(problem.getTestCases().stream().map(tc -> {
+                TestCaseDto tcDto = new TestCaseDto();
+                tcDto.setId(tc.getId());
+                tcDto.setInput(tc.getInput());
+                tcDto.setExpectedOutput(tc.getExpectedOutput());
+                tcDto.setSample(tc.isSample());
+                tcDto.setHidden(tc.isHidden());
+                tcDto.setTimeLimit(tc.getTimeLimit());
+                return tcDto;
+            }).collect(Collectors.toList()));
+        }
+
         return dto;
     }
 
@@ -157,6 +192,8 @@ public class ProblemServiceImpl implements ProblemService {
         entity.setStarterCodeCpp(dto.getStarterCodeCpp());
         entity.setStarterCodePython(dto.getStarterCodePython());
         entity.setStarterCodeJavaScript(dto.getStarterCodeJavaScript());
+        entity.setTimeLimit(dto.getTimeLimit() != null ? dto.getTimeLimit() : 5.0);
+        entity.setMemoryLimit(dto.getMemoryLimit() != null ? dto.getMemoryLimit() : 256.0);
         entity.setConstraints(dto.getConstraints());
         entity.setInputFormat(dto.getInputFormat());
         entity.setOutputFormat(dto.getOutputFormat());
