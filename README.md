@@ -13,7 +13,7 @@ A full-stack online judge and assessment platform with a Docker-sandboxed code r
 ![Docker](https://img.shields.io/badge/Docker-Sandbox-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Google_Gemini-AI-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white)
 
-[Features](#-features) • [Architecture](#-architecture) • [Getting Started](#-getting-started) • [API](#-api-overview) • [Status](#-project-status)
+[Features](#-features) • [Architecture](#-architecture) • [Getting Started](#-getting-started) • [API](#-api-overview) • [Structure](#-project-structure)
 
 </div>
 
@@ -133,18 +133,37 @@ erDiagram
 ```text
 CodeXO/
 ├── ReactFrontend/
+│   ├── index.html
+│   ├── vite.config.js
 │   └── src/
-│       ├── components/     # Reusable UI and chatbot
-│       ├── context/        # Authentication state
-│       ├── pages/          # Landing, dashboards, workspaces, contests
-│       ├── services/       # API client
-│       └── utils/          # Formatters and CSV export
+│       ├── App.jsx              # Routes and access guards
+│       ├── components/          # Button, Input, Toast, Spinner, ChatBot, ErrorBoundary
+│       ├── context/             # Authentication state
+│       ├── hooks/               # Reusable React hooks
+│       ├── pages/
+│       │   ├── Landing/  Login/  Register/
+│       │   ├── Dashboard/       # Developer hub
+│       │   ├── AdminDashboard/  # Management and analytics
+│       │   ├── ProblemWorkspace/
+│       │   ├── ContestLobby/    ContestWorkspace/
+│       │   └── CourseQuestions/
+│       ├── services/            # Axios API client
+│       └── utils/               # Constants, formatters, CSV export
 ├── SpringBackend/
-│   ├── Dockerfile          # Sandbox image
-│   └── src/main/java/com/codexo/
-│       ├── config/  controller/  dto/  entity/  enums/
-│       └── exception/  repository/  security/  service/  util/
-└── docker-compose.yml      # Sandbox container
+│   ├── Dockerfile               # Sandbox image
+│   ├── pom.xml
+│   └── src/main/
+│       ├── resources/           # application.properties
+│       └── java/com/codexo/
+│           ├── config/          # Security and web configuration
+│           ├── controller/      # REST endpoints
+│           ├── service/         # Business logic and code execution
+│           ├── repository/      # Spring Data JPA
+│           ├── entity/  dto/  enums/
+│           ├── security/        # JWT filter and access checks
+│           ├── exception/       # Global error handling
+│           └── util/            # File storage and output comparison
+└── docker-compose.yml           # Sandbox container
 ```
 
 ## 🚀 Getting started
@@ -212,28 +231,13 @@ UPDATE users SET role = 'ADMIN' WHERE email = 'you@example.com';
 | `/api/problems` | Problem library |
 | `/api/submissions` | Run and submit solutions, history |
 | `/api/execute` | Code playground |
-| `/api/contests` | Contests, lobby, warnings, standings |
+| `/api/contests` | Contests, lobby and warnings |
 | `/api/courses` | Courses and quizzes |
 | `/api/certificates` | Claim and verify certificates |
 | `/api/leaderboard` | Global rankings |
 | `/api/support` | Support tickets |
 | `/api/admin` | Administration |
 | `/api/chat` | AI assistant |
-
-## 📌 Project status
-
-**Completed.** The sections below list known limitations and possible enhancements.
-
-### Known limitations
-- Contest submissions are not yet linked to contest scoring.
-- Authorisation and code isolation need hardening before use with untrusted users.
-
-### Possible enhancements
-- Isolated sandbox for every submission
-- Rate limiting
-- Automated tests and CI
-- One-command Docker Compose setup
-- Smaller dashboard components
 
 ## 👤 Author
 
