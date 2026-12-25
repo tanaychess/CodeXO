@@ -13,7 +13,7 @@ A full-stack online judge and assessment platform with a Docker-sandboxed code r
 ![Docker](https://img.shields.io/badge/Docker-Sandbox-2496ED?style=for-the-badge&logo=docker&logoColor=white)
 ![Gemini](https://img.shields.io/badge/Google_Gemini-AI-8E75B2?style=for-the-badge&logo=googlegemini&logoColor=white)
 
-[Features](#-features) • [Architecture](#-architecture) • [Getting Started](#-getting-started) • [API](#-api-overview) • [Roadmap](#-roadmap)
+[Features](#-features) • [Architecture](#-architecture) • [Getting Started](#-getting-started) • [API](#-api-overview) • [Status](#-project-status)
 
 </div>
 
@@ -220,17 +220,20 @@ UPDATE users SET role = 'ADMIN' WHERE email = 'you@example.com';
 | `/api/admin` | Administration |
 | `/api/chat` | AI assistant |
 
-## 🗺 Roadmap
+## 📌 Project status
 
-> CodeXO is under active development. Harden authorisation and code isolation before exposing it to untrusted users.
+**Completed.** The sections below list known limitations and possible enhancements.
 
-- [ ] Isolated sandbox for every submission
-- [ ] Tighter access rules for test cases and submissions
-- [ ] Complete contest submission scoring
-- [ ] Rate limiting
-- [ ] Automated tests and CI
-- [ ] One-command Docker Compose setup
-- [ ] Split large dashboard components
+### Known limitations
+- Contest submissions are not yet linked to contest scoring.
+- Authorisation and code isolation need hardening before use with untrusted users.
+
+### Possible enhancements
+- Isolated sandbox for every submission
+- Rate limiting
+- Automated tests and CI
+- One-command Docker Compose setup
+- Smaller dashboard components
 
 ## 👤 Author
 
